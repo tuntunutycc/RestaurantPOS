@@ -17,6 +17,7 @@ from routers import (
     auth,
     kitchen_printers,
     menu,
+    menu_backup,
     orders,
     predefined_instructions,
     printers,
@@ -851,6 +852,7 @@ app.include_router(users.router)
 app.include_router(tables.router)
 app.include_router(kitchen_printers.router)
 app.include_router(receipt_settings.router)
+app.include_router(menu_backup.router)
 app.include_router(printers.router)
 app.include_router(predefined_instructions.router)
 

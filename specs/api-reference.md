@@ -104,6 +104,8 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | Method | Path | Notes |
 |--------|------|-------|
 | GET/PUT | `/api/admin/receipt-settings` | Receipt texts `{ shop_name, address, phone, thank_you, footer_note }` (strings; `address` / `footer_note` up to 3 lines separated by `\n`). GET: blank when never set. PUT: every field optional (omitted = unchanged, `""` clears). Each line max 32 characters; `shop_name` / `phone` / `thank_you` one line; control characters removed; violations `422`. Roles `admin` / `root`; others `403`. See `specs/feature-receipt-text/` |
+| GET | `/api/admin/menu-backup` | Download live menu JSON (`format=restaurantpos.menu_backup`, `version=1`): categories (excl. `__system_archived__`) + non-deleted items (prices, add-ons / linked ids, promote). Read-only. `Content-Disposition` attachment. Roles `admin` / `root`. See `specs/feature-menu-backup/` |
+| POST | `/api/admin/menu-restore` | Body = backup JSON. **Replace** live menu (soft-delete current items, recreate from file; linked ids remapped). Refused with `400` while any non-`paid`/`cancelled` order exists. Bad format/version/refs → `422`. Returns `{ categories_created, items_created, items_retired }`. Broadcasts `menu_restored`. Does not touch sales/orders money. |
 | GET/PUT | `/api/admin/kitchen-printers` | Global backend: `file` \| `escpos_network` \| `windows_printer`; `kitchen_slip_mode`: `per_item` \| `combined` (optional on PUT; omitted = unchanged); `kitchen_slip_copies`: integer 1–3, copies of each combined slip (optional on PUT; omitted = unchanged; other values `422`) |
 | GET | `/api/admin/windows-printers` | List installed Windows queues (`available`, `printers[]`, `message`) |
 

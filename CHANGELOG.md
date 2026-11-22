@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-22 — Menu backup & replace-restore (Admin UI)
+
+### Summary
+An admin can download a full live-menu backup from Counter and later restore it by **replacing** the current menu. Built for recovering after a system update that loses or breaks the menu. Sales stay on Excel / Order History for audit and are not re-imported.
+
+### Added
+- `GET /api/admin/menu-backup` — versioned JSON download (`restaurantpos.menu_backup` v1): categories (except `__system_archived__`) + non-deleted items (prices, discounts/tax/takeaway, add-ons / linked add-ons, promote / availability). **Read-only**; safe while POS is running.
+- `POST /api/admin/menu-restore` — replace live menu from that file. Soft-deletes current items, recreates categories/items, remaps `linked_menu_item_id`. Refused with `400` while any open (non-paid / non-cancelled) order exists. Bad file → `422`. Broadcasts `menu_restored`.
+- Counter → Menu Management → **Menu Backup** (Download / Restore from file + confirm). Waiter and Counter reload the catalogue on `menu_restored`.
+
+### Not changed
+- Orders, paid history snapshots, staff, printers, receipt settings, tables. Image files are not packaged (URL field only; images unused).
+
+### Spec
+- `specs/feature-menu-backup/`; `api-reference.md`.
+
+### Tests
+- `tests/test_menu_backup.py` (8: export shape, read-only, round-trip + link remap, open-order block, roles, bad file, paid history untouched, empty restore). Suite: 698 passed.
+- Also hardened `tests/test_payment_method_analytics.py` float delta checks with `pytest.approx` (shared-DB totals made exact `==` flake).
+
 ## 2026-11-19 — Editable receipt text (shop name, address, phone, thank-you, footer note)
 
 ### Summary

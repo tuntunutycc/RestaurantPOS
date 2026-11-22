@@ -3,6 +3,8 @@
 import uuid
 from datetime import datetime
 
+import pytest
+
 from models import Category, MenuItem, Order, OrderItem, Table, Zone
 
 
@@ -137,18 +139,24 @@ def test_sales_breakdown_sums_cash_and_mobile_for_today(client, db_session, auth
     res = client.get("/api/analytics/sales-breakdown", headers=auth_headers("admin"))
     assert res.status_code == 200, res.text
     today = res.json()["today"]
-    assert float(today["cash"]) - float(before_today["cash"]) == 300.0
-    assert float(today["mobile_money"]) - float(before_today["mobile_money"]) == 200.0
-    assert float(today["total"]) - float(before_today["total"]) == 500.0
-    assert float(today["total"]) == float(today["cash"]) + float(today["mobile_money"])
+    # Shared DB accumulates large today-totals across the suite; exact == on
+    # float deltas then flakes (e.g. 131338.98 - 130838.98 != 500.0).
+    assert float(today["cash"]) - float(before_today["cash"]) == pytest.approx(300.0)
+    assert float(today["mobile_money"]) - float(before_today["mobile_money"]) == pytest.approx(200.0)
+    assert float(today["total"]) - float(before_today["total"]) == pytest.approx(500.0)
+    assert float(today["total"]) == pytest.approx(
+        float(today["cash"]) + float(today["mobile_money"])
+    )
 
     month = res.json()["month"]
-    assert float(month["total"]) == float(month["cash"]) + float(month["mobile_money"])
+    assert float(month["total"]) == pytest.approx(
+        float(month["cash"]) + float(month["mobile_money"])
+    )
 
     cashier_res = client.get("/api/analytics/sales-breakdown", headers=auth_headers("cashier"))
     assert cashier_res.status_code == 200, cashier_res.text
     cashier_today = cashier_res.json()["today"]
-    assert float(cashier_today["total"]) - float(cashier_before_today["total"]) == 500.0
+    assert float(cashier_today["total"]) - float(cashier_before_today["total"]) == pytest.approx(500.0)
 
     waiter_res = client.get("/api/analytics/sales-breakdown", headers=auth_headers("waiter"))
     assert waiter_res.status_code == 403, waiter_res.text

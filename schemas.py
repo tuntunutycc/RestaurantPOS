@@ -594,6 +594,109 @@ class MenuItemAvailabilityUpdate(BaseModel):
     is_available: bool
 
 
+MENU_BACKUP_FORMAT = "restaurantpos.menu_backup"
+MENU_BACKUP_VERSION = 1
+# Hidden bucket used by soft-delete / category cleanup; never part of a backup file.
+MENU_BACKUP_ARCHIVED_CATEGORY_NAME = "__system_archived__"
+
+
+class MenuBackupCategory(BaseModel):
+    """One category inside a menu backup file (original id kept for remapping)."""
+
+    id: int
+    name: str
+    printer_route: PrinterRouteLiteral | None = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_category_name(cls, value: str) -> str:
+        name = (value or "").strip()
+        if not name:
+            raise ValueError("Category name must be non-empty")
+        if name == MENU_BACKUP_ARCHIVED_CATEGORY_NAME:
+            raise ValueError("Backup must not include the system archive category")
+        return name
+
+
+class MenuBackupItem(BaseModel):
+    """One live menu item inside a menu backup file (original id kept for remapping)."""
+
+    id: int
+    name: str
+    price: MenuMoney
+    discount_price: MenuMoney | None = None
+    discount_type: MenuDiscountTypeLiteral = "none"
+    discount_value: MenuMoney = 0.0
+    takeaway_price: MenuMoney | None = None
+    tax_type: MenuTaxTypeLiteral = "none"
+    tax_value: MenuMoney = 0.0
+    category_id: int
+    description: str | None = None
+    image_url: str | None = None
+    is_available: bool = True
+    is_promoted: bool = False
+    modifiers_config: List[ModifierGroup] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        return _clean_menu_item_name(v)
+
+    @field_validator("modifiers_config", mode="before")
+    @classmethod
+    def coerce_modifiers_config(cls, v):
+        return _normalize_modifiers_config(v)
+
+    @model_validator(mode="after")
+    def percentages_within_100(self):
+        _check_percentages(self.discount_type, self.discount_value, self.tax_type, self.tax_value)
+        return self
+
+
+class MenuBackupPayload(BaseModel):
+    """Versioned JSON file for menu backup / replace-restore."""
+
+    format: Literal["restaurantpos.menu_backup"]
+    version: int
+    exported_at: str | None = None
+    categories: List[MenuBackupCategory] = Field(default_factory=list)
+    items: List[MenuBackupItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def cross_refs_and_version(self):
+        if self.version != MENU_BACKUP_VERSION:
+            raise ValueError(f"Unsupported menu backup version (expected {MENU_BACKUP_VERSION})")
+        cat_ids = [c.id for c in self.categories]
+        if len(cat_ids) != len(set(cat_ids)):
+            raise ValueError("Duplicate category id in backup")
+        item_ids = [i.id for i in self.items]
+        if len(item_ids) != len(set(item_ids)):
+            raise ValueError("Duplicate item id in backup")
+        cat_set = set(cat_ids)
+        item_set = set(item_ids)
+        for it in self.items:
+            if it.category_id not in cat_set:
+                raise ValueError(
+                    f"Item id {it.id} references missing category_id {it.category_id}"
+                )
+            for group in it.modifiers_config or []:
+                for option in group.options or []:
+                    lid = option.linked_menu_item_id
+                    if lid is not None and lid not in item_set:
+                        raise ValueError(
+                            f"linked_menu_item_id {lid} is not in the backup items list"
+                        )
+        return self
+
+
+class MenuRestoreResponse(BaseModel):
+    """Result of a replace-restore."""
+
+    categories_created: int
+    items_created: int
+    items_retired: int
+
+
 class OrderItemCreate(BaseModel):
     """Schema for a single item when creating an order."""
 

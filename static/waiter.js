@@ -2200,6 +2200,26 @@ function connectWebSocket() {
         renderMenu();
         return;
       }
+      if (msg.event === 'menu_restored') {
+        // Full menu replace: reload catalogue and drop cart lines whose items vanished.
+        Promise.all([fetchMenuItems(), fetchCategories()]).then(([items, cats]) => {
+          menuItems = items || [];
+          categories = cats || [];
+          const liveIds = new Set(menuItems.map((m) => Number(m.id)));
+          let changed = false;
+          for (const [key, value] of cart.entries()) {
+            if (!liveIds.has(Number(value?.menu_item?.id))) {
+              cart.delete(key);
+              changed = true;
+            }
+          }
+          if (changed) renderCart();
+          activeCategoryId = null;
+          renderCategoryTabs();
+          renderMenu();
+        }).catch((err) => console.error(err));
+        return;
+      }
       if (
         msg.event === 'new_order_batch' ||
         msg.event === 'order_updated' ||

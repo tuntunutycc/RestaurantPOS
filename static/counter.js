@@ -4295,6 +4295,77 @@ async function loadKitchenPrinterSettings() {
   }
 }
 
+// —— Menu backup / replace-restore ——
+document.getElementById('btn-menu-backup-download')?.addEventListener('click', async () => {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/menu-backup`, {
+      headers: { ...window.auth.getAuthHeaders() },
+    });
+    if (window.auth && window.auth.checkUnauthorized(res)) return;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      await dialogAlert(formatApiDetail(err, t('menu_backup_failed', 'Menu restore failed')), 'error', t('menu_backup_title', 'Menu Backup'));
+      return;
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const filename = match?.[1] || `menu-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error(err);
+    await dialogAlert(t('menu_backup_failed', 'Menu restore failed'), 'error', t('menu_backup_title', 'Menu Backup'));
+  }
+});
+
+document.getElementById('btn-menu-backup-restore')?.addEventListener('click', () => {
+  document.getElementById('input-menu-backup-file')?.click();
+});
+
+document.getElementById('input-menu-backup-file')?.addEventListener('change', async (e) => {
+  const input = e.target;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  let payload;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch (_err) {
+    await dialogAlert(t('menu_backup_invalid_file', 'That file is not a valid menu backup.'), 'error', t('menu_backup_title', 'Menu Backup'));
+    return;
+  }
+  const ok = await dialogConfirm(
+    t('menu_backup_confirm', 'Replace the live menu with this backup file? Current menu items will be retired. Open orders must already be paid or cancelled. Sales history is kept.'),
+    t('menu_backup_restore', 'Restore from file')
+  );
+  if (!ok) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/menu-restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...window.auth.getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (window.auth && window.auth.checkUnauthorized(res)) return;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      await dialogAlert(formatApiDetail(err, t('menu_backup_failed', 'Menu restore failed')), 'error', t('menu_backup_title', 'Menu Backup'));
+      return;
+    }
+    await loadMenuData();
+    await dialogAlert(t('menu_backup_restored', 'Menu restored from backup.'), 'success', t('menu_backup_title', 'Menu Backup'));
+  } catch (err) {
+    console.error(err);
+    await dialogAlert(t('menu_backup_failed', 'Menu restore failed'), 'error', t('menu_backup_title', 'Menu Backup'));
+  }
+});
+
 // —— Receipt text (shop name, address, phone, thank-you, footer) ——
 const RECEIPT_TEXT_FIELDS = [
   { id: 'receipt-shop-name', key: 'shop_name', maxLines: 1 },
@@ -4989,7 +5060,8 @@ function connectCounterWebSocket() {
         msg.event === 'menu_item_added' ||
         msg.event === 'menu_item_updated' ||
         msg.event === 'menu_item_availability_toggled' ||
-        msg.event === 'menu_item_deleted'
+        msg.event === 'menu_item_deleted' ||
+        msg.event === 'menu_restored'
       ) {
         if (panelMenu && !panelMenu.classList.contains('hidden')) {
           loadMenuData();

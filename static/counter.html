@@ -790,6 +790,20 @@
       </section>
 
       <section data-menu-admin-only class="bg-white rounded-lg shadow p-6 mb-8">
+        <h2 class="text-lg font-semibold text-slate-700 mb-1" data-i18n="menu_backup_title">Menu Backup</h2>
+        <p class="text-sm text-slate-500 mb-4" data-i18n="menu_backup_hint">Download a full copy of the live menu (categories, items, prices, add-ons). Restore replaces the live menu with a backup file. Open orders must be paid or cancelled first. Sales history is not changed.</p>
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" id="btn-menu-backup-download"
+            class="px-4 py-2 bg-slate-700 text-white font-medium rounded-md hover:bg-slate-800"
+            data-i18n="menu_backup_download">Download backup</button>
+          <button type="button" id="btn-menu-backup-restore"
+            class="px-4 py-2 bg-amber-600 text-white font-medium rounded-md hover:bg-amber-700"
+            data-i18n="menu_backup_restore">Restore from file</button>
+          <input type="file" id="input-menu-backup-file" accept="application/json,.json" class="hidden" />
+        </div>
+      </section>
+
+      <section data-menu-admin-only class="bg-white rounded-lg shadow p-6 mb-8">
         <h2 class="text-lg font-semibold text-slate-700 mb-1" data-i18n="receipt_text_title">Receipt Text</h2>
         <p class="text-sm text-slate-500 mb-4" data-i18n="receipt_text_hint">Shown on the cashier receipt. Leave a field empty to use the default. Each line can have at most 32 characters; the printer does not wrap long lines. Myanmar text prints correctly only in Image mode. Applies from the next receipt.</p>
         <form id="form-receipt-text" class="space-y-4 max-w-xl">
