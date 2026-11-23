@@ -93,6 +93,7 @@ def create_kitchen_job(
     ticket: dict[str, Any],
     order_type: str,
     customer_name: str | None,
+    waiter_name: str | None = None,
 ) -> PrintJob:
     """Add (not commit) one pending kitchen slip. ``ticket`` is the dispatch payload."""
     job = PrintJob(
@@ -104,6 +105,7 @@ def create_kitchen_job(
             "ticket": ticket,
             "order_type": order_type,
             "customer_name": customer_name,
+            "waiter_name": waiter_name,
         },
         print_status=STATUS_PENDING,
     )
@@ -122,6 +124,7 @@ def create_kitchen_jobs_for_batch(
     batch_number: int | None,
     order_type: str,
     customer_name: str | None,
+    waiter_name: str | None = None,
     copies: int = 1,
 ) -> list[PrintJob]:
     """Add (not commit) the kitchen slips of one submit.
@@ -131,7 +134,12 @@ def create_kitchen_jobs_for_batch(
     listing that route's lines, printed ``copies`` times; each copy is its own
     job so a failed copy is retried alone (specs/feature-kitchen-slip-mode).
     """
-    meta = {"table_number": table_number, "order_id": order_id, "date": date}
+    meta = {
+        "table_number": table_number,
+        "order_id": order_id,
+        "date": date,
+        "waiter_name": waiter_name,
+    }
     if slip_mode != SLIP_MODE_COMBINED:
         return [
             create_kitchen_job(
@@ -142,6 +150,7 @@ def create_kitchen_jobs_for_batch(
                 ticket={**item, **meta},
                 order_type=order_type,
                 customer_name=customer_name,
+                waiter_name=waiter_name,
             )
             for route, item, line_id in lines
         ]
@@ -166,6 +175,7 @@ def create_kitchen_jobs_for_batch(
                     ticket=ticket,
                     order_type=order_type,
                     customer_name=customer_name,
+                    waiter_name=waiter_name,
                 )
             )
     return jobs
@@ -386,6 +396,7 @@ async def execute_print_job(db: Session, job_id: int) -> dict[str, Any] | None:
                     ticket or {},
                     order_type=payload.get("order_type") or "dine_in",
                     customer_name=payload.get("customer_name"),
+                    waiter_name=payload.get("waiter_name"),
                     db=db,
                 )
             else:

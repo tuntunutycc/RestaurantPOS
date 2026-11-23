@@ -72,7 +72,7 @@ Body: login requests accept optional `device_id` for session binding.
 
 See `specs/feature-menu-rbac/` for cashier availability-only contract.
 
-**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `modifiers_config`, etc.
+**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `track_stock` (default false), `stock_qty` (default 0; meaningful when tracking), `modifiers_config`, etc. Stock decrements only at checkout (`specs/feature-menu-stock`).
 
 **Modifiers:** `modifiers_config` = `[{ group, is_required, options: [{ name, price }] }]`. Order lines use `selected_modifiers: [{ name, price, group?, quantity? }]` (`quantity` default 1; money = `sum(price * quantity)`).
 
@@ -132,8 +132,8 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/active-takeaways` | `list[ActiveTakeawayOrderResponse]` | `order_type=takeaway`, not paid/cancelled |
 | GET | `/api/orders/tables` | `list[OrderResponseDetail]` | Checkout-ready tables: one canonical order per table, sorted by table. Takeaway orders (no table) are not listed here, use `GET /api/orders/active-takeaways`. Never `500` because of an open takeaway. |
 | GET | `/api/orders/active-by-table/{table_id}` | `OrderResponseDetail` | |
-| GET | `/api/orders/daily-history?date=` | `DailyOrderHistoryResponse` | Each order carries `voucher_no`, `payment_method`, `cash_amount`, `kpay_amount`, `mmqr_amount`, `mobile_money_amount`. **Paid/completed** for one day; roles `ORDER_HISTORY_ROLES` (`root`/`admin`/`cashier`) |
-| GET | `/api/orders/daily-history/export?date=` | `.xlsx` download | Same filter; columns Order ID, Voucher No, Time, Item Details, Qty, Total Price |
+| GET | `/api/orders/daily-history?date=&discount=` | `DailyOrderHistoryResponse` | Optional `discount=all\|order\|item\|any`. Each order carries `voucher_no`, payment splits, `cashier_name`, `order_discount_*`, `item_discount_total`. **Paid/completed** for one day; roles `ORDER_HISTORY_ROLES` (`root`/`admin`/`cashier`) |
+| GET | `/api/orders/daily-history/export?date=&discount=` | `.xlsx` download | Same filter; columns Order ID, Voucher No, Time, Cashier, Order Discount, Item Discount Total, Item Details, Qty, Total Price |
 | PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy bulk cancel path |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | API/test whole-order cancel |
 | GET | `/api/orders/{order_id}/details` | `OrderDetailsResponse` | **Full breakdown** + item snapshots |
@@ -241,6 +241,8 @@ Menu items include `category_id`; categories at `GET /api/categories/` — used 
 | GET | `/api/reports/summary/today` | Cashier = own checkout total |
 | GET | `/api/reports/sales` | root, admin, account; `period=daily\|monthly` + `date`; tax-aware totals; `total_cash`, `total_kpay`, `total_mmqr`, `total_mobile` (all mobile money) |
 | GET | `/api/reports/top-items` | Dashboard roles |
+| GET | `/api/reports/item-sales?date=` | Dashboard roles; paid/completed; cancelled lines out; qty + revenue per item |
+| GET | `/api/reports/item-sales/trend?menu_item_id=&from_date=&to_date=` | Day-by-day qty + revenue for one item |
 | GET | `/api/reports/hourly-trend` | |
 | GET | `/api/reports/daily-sales` | Account ≤ 90 days |
 | GET | `/api/reports/monthly-sales` | Cashier excluded |

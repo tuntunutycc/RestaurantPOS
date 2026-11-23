@@ -326,6 +326,28 @@ async def lifespan(app: FastAPI):
             conn.execute(
                 text(
                     "ALTER TABLE menu_items "
+                    "ADD COLUMN track_stock BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
+    except Exception:
+        pass
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE menu_items "
+                    "ADD COLUMN stock_qty INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+    except Exception:
+        pass
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE menu_items "
                     "ADD COLUMN tax_type VARCHAR(32) NOT NULL DEFAULT 'none'"
                 )
             )

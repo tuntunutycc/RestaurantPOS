@@ -216,6 +216,8 @@ async def create_menu_item(
         image_url=item.image_url,
         is_available=item.is_available,
         is_promoted=item.is_promoted,
+        track_stock=bool(item.track_stock),
+        stock_qty=int(item.stock_qty or 0),
         modifiers_config=modifiers_config,
     )
     db.add(db_item)

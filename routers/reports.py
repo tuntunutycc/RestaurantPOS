@@ -25,6 +25,10 @@ from schemas import (
     CategorySalesPointResponse,
     DailySalesPointResponse,
     HourlySalesTrendResponse,
+    ItemSalesDayPoint,
+    ItemSalesResponse,
+    ItemSalesRow,
+    ItemSalesTrendResponse,
     MonthlySalesPointResponse,
     PromotedStaffSalesResponse,
     SalesPeriodReportResponse,
@@ -248,6 +252,140 @@ def get_top_selling_items_today(
         )
         for row in rows
     ]
+
+
+@router.get("/reports/item-sales", response_model=ItemSalesResponse)
+def get_item_sales_for_day(
+    date: str = Query(..., description="Calendar day YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
+):
+    """All items sold on one day: quantity + revenue (paid orders; cancelled lines out)."""
+    try:
+        day = datetime.strptime(date.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from None
+    assert_report_date_range(current_user, day, day)
+    start, end = dt_range_for_dates(day, day)
+
+    rows = (
+        db.query(
+            OrderItem.menu_item_id,
+            _historical_item_name_expr().label("menu_item_name"),
+            func.coalesce(func.sum(OrderItem.quantity), 0).label("quantity_sold"),
+            func.coalesce(func.sum(OrderItem.subtotal), 0.0).label("revenue"),
+        )
+        .join(Order, Order.id == OrderItem.order_id)
+        .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
+        .filter(
+            Order.created_at >= start,
+            Order.created_at < end,
+            Order.status.in_(_PAID_STATUSES),
+            OrderItem.item_status != "cancelled",
+        )
+        .group_by(OrderItem.menu_item_id, _historical_item_name_expr())
+        .order_by(func.sum(OrderItem.quantity).desc(), _historical_item_name_expr().asc())
+        .all()
+    )
+    return ItemSalesResponse(
+        date=day.isoformat(),
+        items=[
+            ItemSalesRow(
+                menu_item_id=int(row.menu_item_id or 0),
+                item_name=str(row.menu_item_name or DELETED_ITEM_LABEL),
+                quantity_sold=int(row.quantity_sold or 0),
+                revenue=round(float(row.revenue or 0.0), 2),
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.get("/reports/item-sales/trend", response_model=ItemSalesTrendResponse)
+def get_item_sales_trend(
+    menu_item_id: int = Query(..., ge=1),
+    from_date: str = Query(..., description="YYYY-MM-DD"),
+    to_date: str = Query(..., description="YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
+):
+    """Day-by-day quantity + revenue for one menu item."""
+    try:
+        start_day = datetime.strptime(from_date.strip(), "%Y-%m-%d").date()
+        end_day = datetime.strptime(to_date.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="from_date/to_date must be YYYY-MM-DD") from None
+    if end_day < start_day:
+        raise HTTPException(status_code=422, detail="to_date must be on or after from_date") from None
+    assert_report_date_range(current_user, start_day, end_day)
+    start, end = dt_range_for_dates(start_day, end_day)
+
+    name_row = (
+        db.query(_historical_item_name_expr().label("menu_item_name"))
+        .select_from(OrderItem)
+        .join(Order, Order.id == OrderItem.order_id)
+        .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
+        .filter(
+            OrderItem.menu_item_id == menu_item_id,
+            Order.created_at >= start,
+            Order.created_at < end,
+            Order.status.in_(_PAID_STATUSES),
+            OrderItem.item_status != "cancelled",
+        )
+        .order_by(Order.created_at.desc())
+        .first()
+    )
+    live = db.query(MenuItem).filter(MenuItem.id == menu_item_id).first()
+    item_name = (
+        str(name_row.menu_item_name)
+        if name_row and name_row.menu_item_name
+        else (live.name if live else DELETED_ITEM_LABEL)
+    )
+
+    day_expr = func.date(Order.created_at)
+    rows = (
+        db.query(
+            day_expr.label("sale_day"),
+            func.coalesce(func.sum(OrderItem.quantity), 0).label("quantity_sold"),
+            func.coalesce(func.sum(OrderItem.subtotal), 0.0).label("revenue"),
+        )
+        .join(Order, Order.id == OrderItem.order_id)
+        .filter(
+            OrderItem.menu_item_id == menu_item_id,
+            Order.created_at >= start,
+            Order.created_at < end,
+            Order.status.in_(_PAID_STATUSES),
+            OrderItem.item_status != "cancelled",
+        )
+        .group_by(day_expr)
+        .order_by(day_expr.asc())
+        .all()
+    )
+    by_day = {
+        str(row.sale_day): ItemSalesDayPoint(
+            date=str(row.sale_day),
+            quantity_sold=int(row.quantity_sold or 0),
+            revenue=round(float(row.revenue or 0.0), 2),
+        )
+        for row in rows
+    }
+    days: list[ItemSalesDayPoint] = []
+    cursor = start_day
+    while cursor <= end_day:
+        key = cursor.isoformat()
+        days.append(
+            by_day.get(key)
+            or ItemSalesDayPoint(date=key, quantity_sold=0, revenue=0.0)
+        )
+        cursor += timedelta(days=1)
+
+    return ItemSalesTrendResponse(
+        menu_item_id=menu_item_id,
+        item_name=item_name,
+        from_date=start_day.isoformat(),
+        to_date=end_day.isoformat(),
+        days=days,
+    )
 
 
 @router.get("/reports/hourly-trend", response_model=list[HourlySalesTrendResponse])

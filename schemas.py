@@ -483,6 +483,8 @@ class MenuItemCreate(BaseModel):
     image_url: str | None = None
     is_available: bool = True
     is_promoted: bool = False
+    track_stock: bool = False
+    stock_qty: int = Field(default=0, ge=0)
     modifiers_config: List[ModifierGroup] = Field(default_factory=list)
 
     @field_validator("name")
@@ -520,6 +522,8 @@ class MenuItemResponse(BaseModel):
     image_url: str | None = None
     is_available: bool = True
     is_promoted: bool = False
+    track_stock: bool = False
+    stock_qty: int = 0
     modifiers_config: List[ModifierGroup] = Field(default_factory=list)
 
     @field_validator("modifiers_config", mode="before")
@@ -565,6 +569,8 @@ class MenuItemUpdate(BaseModel):
     image_url: str | None = None
     is_available: bool | None = None
     is_promoted: bool | None = None
+    track_stock: bool | None = None
+    stock_qty: int | None = Field(default=None, ge=0)
     modifiers_config: List[ModifierGroup] | None = None
 
     @field_validator("name")
@@ -1184,6 +1190,40 @@ class TopSellingItemResponse(BaseModel):
     quantity_sold: int
 
 
+class ItemSalesRow(BaseModel):
+    """One menu item's sold qty + revenue for a day (paid orders)."""
+
+    menu_item_id: int
+    item_name: str
+    quantity_sold: int
+    revenue: float
+
+
+class ItemSalesResponse(BaseModel):
+    """All items sold on one calendar day."""
+
+    date: str
+    items: List[ItemSalesRow] = Field(default_factory=list)
+
+
+class ItemSalesDayPoint(BaseModel):
+    """One calendar day's qty + revenue for a single menu item."""
+
+    date: str
+    quantity_sold: int
+    revenue: float
+
+
+class ItemSalesTrendResponse(BaseModel):
+    """Day-by-day sales for one menu item."""
+
+    menu_item_id: int
+    item_name: str
+    from_date: str
+    to_date: str
+    days: List[ItemSalesDayPoint] = Field(default_factory=list)
+
+
 class HourlySalesTrendResponse(BaseModel):
     """One row for hourly sales trend chart."""
 
@@ -1287,6 +1327,12 @@ class DailyOrderHistoryOrder(BaseModel):
     kpay_amount: float | None = None
     mmqr_amount: float | None = None
     mobile_money_amount: float | None = None
+    # Checkout cashier + discounts (specs/feature-discounted-voucher-filter).
+    cashier_name: str | None = None
+    order_discount_type: str | None = None
+    order_discount_value: float = 0.0
+    order_discount_amount: float = 0.0
+    item_discount_total: float = 0.0
     items: List[DailyOrderHistoryLine] = Field(default_factory=list)
 
 

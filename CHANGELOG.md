@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-11-23 — POS review features (waiter UX, kitchen waiter, menu table, item sales, discount filters, stock)
+
+### Summary
+Phased Final Review work: waiter table context bar; kitchen slips show Waiter; Menu Items price table; item-wise sales report; discounted-voucher filters + cashier on history/Excel; opt-in menu stock that decrements **only at checkout**.
+
+### Phase 1 (UI + kitchen)
+- Waiter: sticky “Ordering for” bar + Change table → floor pane (`static/waiter.html` / `waiter.js`).
+- Kitchen tickets: `Waiter: {username}` on per-item and combined slips.
+- Counter Menu Items: table with name, category, price, parcel, discount, tax, price-with-tax, stock, availability, promoted, actions.
+
+### Phase 2 (reports / history)
+- `GET /api/reports/item-sales` + `/trend` — qty + revenue for paid/completed, cancelled lines out.
+- Daily history `discount=all|order|item|any`; cashier + order/item discount on list, detail, Excel.
+
+### Phase 3 (stock)
+- `MenuItem.track_stock` / `stock_qty` (startup ALTER); checkout decrement; short stock → `400`; qty 0 → unavailable + WS; UI hint en/my.
+- No restock after paid cancel in v1.
+
+### Specs
+- `specs/feature-item-sales-report/`, `specs/feature-discounted-voucher-filter/`, `specs/feature-menu-stock/`; `api-reference.md`.
+
+### Tests
+- `tests/test_menu_stock.py`, `tests/test_item_sales_report.py`, `tests/test_discount_voucher_filter.py`, `tests/test_kitchen_waiter_name.py`; Excel column index fix in `test_daily_order_history.py`.
+
 ## 2026-11-22 — Menu backup & replace-restore (Admin UI)
 
 ### Summary

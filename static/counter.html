@@ -455,6 +455,51 @@
           </p>
           <p id="sales-report-status" class="mt-4 text-sm text-slate-500">Select a period and load the report.</p>
         </section>
+
+        <section class="bg-white rounded-lg shadow p-5 border border-slate-100 mt-6">
+          <h3 class="text-base font-semibold text-slate-800 mb-1">Item Sales (by quantity)</h3>
+          <p class="text-sm text-slate-500 mb-4">Paid orders only. Cancelled lines are excluded. Click a row for day-by-day trend.</p>
+          <div class="flex flex-wrap items-end gap-3 mb-4">
+            <div>
+              <label for="item-sales-date" class="block text-xs font-medium text-slate-600 mb-1">Date</label>
+              <input type="date" id="item-sales-date"
+                class="px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <button type="button" id="btn-load-item-sales"
+              class="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-md hover:bg-blue-700">
+              Load Item Sales
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm text-slate-700">
+              <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="text-left py-2 pr-3">Item</th>
+                  <th class="text-right py-2 pr-3">Qty</th>
+                  <th class="text-right py-2">Revenue</th>
+                </tr>
+              </thead>
+              <tbody id="item-sales-body">
+                <tr><td colspan="3" class="py-4 text-slate-500">Pick a date and load.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="item-sales-trend" class="hidden mt-6 border-t border-slate-100 pt-4">
+            <h4 id="item-sales-trend-title" class="text-sm font-semibold text-slate-800 mb-2">Day-by-day</h4>
+            <div class="overflow-x-auto">
+              <table class="min-w-full text-sm text-slate-700">
+                <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th class="text-left py-2 pr-3">Date</th>
+                    <th class="text-right py-2 pr-3">Qty</th>
+                    <th class="text-right py-2">Revenue</th>
+                  </tr>
+                </thead>
+                <tbody id="item-sales-trend-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
       </div>
 
       <div id="dashboard-tab-insights" data-dashboard-tab-content="insights" class="hidden">
@@ -996,6 +1041,15 @@
               <input type="checkbox" id="item-is-promoted" class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" />
               Mark as promoted item (waiter incentive)
             </label>
+            <div class="border border-amber-200 rounded-md p-3 space-y-2 bg-amber-50/60">
+              <label class="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" id="item-track-stock" class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" />
+                Track stock for this item
+              </label>
+              <input type="number" id="item-stock-qty" name="stock_qty" placeholder="Stock quantity" step="1" min="0"
+                class="w-full px-3 py-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-amber-500 focus:border-amber-500" />
+              <p class="text-xs text-amber-800" data-i18n="stock_checkout_hint">Stock decreases only when the bill is paid (checkout).</p>
+            </div>
             <div class="border border-slate-200 rounded-md p-3 space-y-2 bg-slate-50">
               <div class="flex items-center justify-between gap-2">
                 <div>
@@ -1028,9 +1082,27 @@
               <!-- ALL + category pills rendered by counter.js -->
             </div>
           </div>
-          <ul id="menu-items-list" class="space-y-2 text-slate-700">
-            <li class="text-slate-500">Loading…</li>
-          </ul>
+          <div class="overflow-x-auto">
+            <table id="menu-items-table" class="min-w-full text-sm text-left text-slate-700">
+              <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="py-2 pr-3 font-semibold">Name</th>
+                  <th class="py-2 pr-3 font-semibold">Category</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Price</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Parcel</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Discount</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Tax</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Price+Tax</th>
+                  <th class="py-2 pr-3 font-semibold">Status</th>
+                  <th class="py-2 pr-3 font-semibold text-right">Stock</th>
+                  <th class="py-2 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="menu-items-list">
+                <tr><td colspan="10" class="py-3 text-slate-500">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
         </section>
       </div>
     </div>

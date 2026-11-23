@@ -42,6 +42,28 @@
     return (el?.value || '').trim();
   }
 
+  function selectedDiscountFilter() {
+    const el = document.getElementById('history-discount-filter');
+    return (el?.value || 'all').trim() || 'all';
+  }
+
+  function historyQuery() {
+    const params = new URLSearchParams();
+    params.set('date', selectedDate());
+    const discount = selectedDiscountFilter();
+    if (discount && discount !== 'all') params.set('discount', discount);
+    return params.toString();
+  }
+
+  function discountSummary(order) {
+    const parts = [];
+    const orderDisc = Number(order.order_discount_amount || 0);
+    const itemDisc = Number(order.item_discount_total || 0);
+    if (orderDisc > 0) parts.push(`Order ${formatMoney(orderDisc)}`);
+    if (itemDisc > 0) parts.push(`Item ${formatMoney(itemDisc)}`);
+    return parts.length ? parts.join(' · ') : '—';
+  }
+
   async function loadHistory() {
     const date = selectedDate();
     const body = document.getElementById('history-orders-body');
@@ -50,10 +72,10 @@
       return;
     }
     if (body) {
-      body.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>';
     }
     try {
-      const res = await fetch(`${API_BASE}/api/orders/daily-history?date=${encodeURIComponent(date)}`, {
+      const res = await fetch(`${API_BASE}/api/orders/daily-history?${historyQuery()}`, {
         headers: { ...window.auth.getAuthHeaders() },
       });
       if (window.auth?.checkUnauthorized?.(res)) return;
@@ -61,14 +83,14 @@
       if (!res.ok) {
         const msg = data.detail || 'Failed to load order history';
         if (window.toast?.error) window.toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
-        if (body) body.innerHTML = `<tr><td colspan="4" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
+        if (body) body.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
         return;
       }
       renderHistory(data);
     } catch (err) {
       console.error(err);
       if (window.toast?.error) window.toast.error('Failed to load order history');
-      if (body) body.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>';
+      if (body) body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>';
     }
   }
 
@@ -86,7 +108,7 @@
     const body = document.getElementById('history-orders-body');
     if (!body) return;
     if (!orders.length) {
-      body.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-slate-500 text-center">No paid orders for this day.</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No paid orders for this day.</td></tr>';
       return;
     }
     body.innerHTML = orders
@@ -94,6 +116,8 @@
         <tr class="border-b border-slate-100 hover:bg-slate-50">
           <td class="px-4 py-2 font-medium">${escapeHtml(voucherLabel(o))}</td>
           <td class="px-4 py-2">${escapeHtml(formatTime(o.created_at))}</td>
+          <td class="px-4 py-2">${escapeHtml(o.cashier_name || '—')}</td>
+          <td class="px-4 py-2 text-right text-xs">${escapeHtml(discountSummary(o))}</td>
           <td class="px-4 py-2 text-right">${escapeHtml(formatMoney(o.total_amount))}</td>
           <td class="px-4 py-2 text-right">
             <button type="button" data-view-order-id="${o.id}"
@@ -149,7 +173,14 @@
       `<p><span class="text-slate-500">Time:</span> ${escapeHtml(formatTime(order.created_at))}</p>`,
       `<p><span class="text-slate-500">Type:</span> ${escapeHtml(typeLabel)}</p>`,
       order.customer_name ? `<p><span class="text-slate-500">Customer:</span> ${escapeHtml(order.customer_name)}</p>` : '',
+      `<p><span class="text-slate-500">Cashier:</span> ${escapeHtml(order.cashier_name || '—')}</p>`,
       order.payment_method ? `<p><span class="text-slate-500">Payment:</span> ${escapeHtml(paymentLabel(order))}</p>` : '',
+      Number(order.order_discount_amount) > 0
+        ? `<p><span class="text-slate-500">Order discount:</span> ${escapeHtml(formatMoney(order.order_discount_amount))}</p>`
+        : '',
+      Number(order.item_discount_total) > 0
+        ? `<p><span class="text-slate-500">Item discounts:</span> ${escapeHtml(formatMoney(order.item_discount_total))}</p>`
+        : '',
       `<p><span class="text-slate-500">Total:</span> <strong>${escapeHtml(formatMoney(order.total_amount))}</strong></p>`,
     ].join('');
 
@@ -206,7 +237,7 @@
     }
     try {
       const res = await fetch(
-        `${API_BASE}/api/orders/daily-history/export?date=${encodeURIComponent(date)}`,
+        `${API_BASE}/api/orders/daily-history/export?${historyQuery()}`,
         { headers: { ...window.auth.getAuthHeaders() } }
       );
       if (window.auth?.checkUnauthorized?.(res)) return;

@@ -20,6 +20,16 @@
           <input type="date" id="history-date"
             class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white" />
         </div>
+        <div>
+          <label for="history-discount-filter" class="block text-xs font-medium text-slate-600 mb-1">Discount filter</label>
+          <select id="history-discount-filter"
+            class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+            <option value="all">All vouchers</option>
+            <option value="order">Checkout discount</option>
+            <option value="item">Item discount</option>
+            <option value="any">Any discount</option>
+          </select>
+        </div>
         <button type="button" id="btn-load-history"
           class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">
           Load
@@ -42,12 +52,14 @@
             <tr>
               <th class="text-left px-4 py-2 font-semibold">Voucher</th>
               <th class="text-left px-4 py-2 font-semibold">Time</th>
+              <th class="text-left px-4 py-2 font-semibold">Cashier</th>
+              <th class="text-right px-4 py-2 font-semibold">Discounts</th>
               <th class="text-right px-4 py-2 font-semibold">Total Amount</th>
               <th class="text-right px-4 py-2 font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody id="history-orders-body">
-            <tr><td colspan="4" class="px-4 py-6 text-slate-500 text-center">Select a date and click Load.</td></tr>
+            <tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">Select a date and click Load.</td></tr>
           </tbody>
         </table>
       </div>

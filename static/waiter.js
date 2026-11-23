@@ -353,6 +353,36 @@ function updateCartUIContext() {
   if (submitBtn) {
     submitBtn.disabled = !activeOrderContext || cart.size === 0;
   }
+  syncMenuOrderContextBar();
+}
+
+function syncMenuOrderContextBar() {
+  const labelEl = document.getElementById('menu-order-context-label');
+  if (!labelEl) return;
+  if (!activeOrderContext) {
+    labelEl.textContent = t('none', 'None');
+    return;
+  }
+  if (activeOrderContext.title) {
+    labelEl.textContent = activeOrderContext.title;
+    return;
+  }
+  if (activeOrderContext.type === 'takeaway') {
+    labelEl.textContent = String(activeOrderContext.customer_name || '').trim()
+      || t('walk_in_takeaway', 'Walk-in Takeaway');
+    return;
+  }
+  const selected = zones.flatMap((z) => z.tables || []).find((t) => t.id === activeOrderContext.table_id);
+  labelEl.textContent = selected ? tableLabel(selected) : t('none', 'None');
+}
+
+function focusTableSelectionPanel() {
+  const floor = document.getElementById('waiter-pane-floor');
+  if (floor) {
+    floor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const walkIn = document.getElementById('btn-walk-in-takeaway');
+  if (walkIn) walkIn.focus();
 }
 
 function setActiveOrderContext(nextContext) {
@@ -547,6 +577,9 @@ function renderMenu() {
     const promotedBadge = m.is_promoted === true
       ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500 text-white shadow">★ Promo</span>'
       : '';
+    const stockBadge = m.track_stock
+      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-700 text-white" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">${escapeHtml(t('stock_left', 'Stock left'))}: ${escapeHtml(String(Math.max(0, Math.floor(Number(m.stock_qty) || 0))))}</span>`
+      : '';
     const cardStateClass = available ? 'hover:bg-blue-50' : 'opacity-50 grayscale pointer-events-none';
     const promoBorder = m.is_promoted === true ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200';
     return `
@@ -563,7 +596,7 @@ function renderMenu() {
             +
           </button>
         </div>
-        ${(promotedBadge || soldOutBadge) ? `<div class="flex flex-wrap gap-1 mb-1">${promotedBadge}${soldOutBadge}</div>` : ''}
+        ${(promotedBadge || soldOutBadge || stockBadge) ? `<div class="flex flex-wrap gap-1 mb-1">${promotedBadge}${soldOutBadge}${stockBadge}</div>` : ''}
         ${getMenuPriceHtml(m)}
       </div>`;
   }).join('');
@@ -642,16 +675,19 @@ function renderSelectedTableLabel() {
   if (!label) return;
   if (!activeOrderContext) {
     label.innerHTML = `${escapeHtml(t('selected', 'Selected'))}: <span class="font-medium">${escapeHtml(t('none', 'None'))}</span>`;
+    syncMenuOrderContextBar();
     return;
   }
   if (activeOrderContext.type === 'takeaway') {
     if (activeOrderContext.append_mode && activeOrderContext.source_order_id) {
       const customer = String(activeOrderContext.customer_name || '').trim() || t('walk_in', 'Walk-in');
       label.innerHTML = `${escapeHtml(t('selected', 'Selected'))}: <span class="inline-flex items-center px-2 py-1 rounded bg-orange-100 text-orange-700 font-medium">${escapeHtml(t('adding_to_takeaway', 'Adding to Takeaway'))}: ${escapeHtml(customer)}</span>`;
+      syncMenuOrderContextBar();
       return;
     }
     if (activeOrderContext.walk_in) {
       label.innerHTML = `${escapeHtml(t('selected', 'Selected'))}: <span class="inline-flex items-center px-2 py-1 rounded bg-orange-100 text-orange-700 font-medium">🛍️ ${escapeHtml(t('walk_in_takeaway', 'Walk-in Takeaway'))}</span>`;
+      syncMenuOrderContextBar();
       return;
     }
     const customer = String(activeOrderContext.customer_name || '').trim() || t('walk_in', 'Walk-in');
@@ -660,10 +696,12 @@ function renderSelectedTableLabel() {
       ? formatTakeawayOrderLabel(orderId)
       : `${t('takeaway', 'Takeaway')} - ${t('customer', 'Customer')}: ${customer}`;
     label.innerHTML = `${escapeHtml(t('selected', 'Selected'))}: <span class="inline-flex items-center px-2 py-1 rounded bg-orange-100 text-orange-700 font-medium">${escapeHtml(contextLabel)}</span>`;
+    syncMenuOrderContextBar();
     return;
   }
   const selected = zones.flatMap((z) => z.tables || []).find((t) => t.id === activeOrderContext.table_id);
   label.innerHTML = `${escapeHtml(t('selected', 'Selected'))}: <span class="font-medium">${selected ? escapeHtml(tableLabel(selected)) : escapeHtml(t('none', 'None'))}</span>`;
+  syncMenuOrderContextBar();
 }
 
 function renderTableCards() {
@@ -2286,6 +2324,7 @@ if (
     bindTakeawayModal();
     const walkInBtn = document.getElementById('btn-walk-in-takeaway');
     if (walkInBtn) walkInBtn.addEventListener('click', startWalkInTakeaway);
+    document.getElementById('btn-change-table')?.addEventListener('click', focusTableSelectionPanel);
     const closeBtn = document.getElementById('waiter-table-details-close');
     const closeBtnHeader = document.getElementById('active-order-modal-close');
     const addMoreBtn = document.getElementById('waiter-table-details-add-more');

@@ -44,6 +44,7 @@ from schemas import (
     DailyOrderHistoryLine,
     DailyOrderHistoryOrder,
     DailyOrderHistoryResponse,
+    MenuItemResponse,
     OrderCheckoutRequest,
     OrderCheckoutResponse,
     OrderCreateResponse,
@@ -1053,11 +1054,19 @@ def _daily_history_line(oi: OrderItem) -> DailyOrderHistoryLine:
 
 
 def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyOrderHistoryResponse:
+    from services.order_history import (
+        cashier_display_name,
+        item_discount_total,
+        order_discount_amount,
+    )
+
     payload: list[DailyOrderHistoryOrder] = []
     grand = 0.0
     for order in orders:
         total = float(getattr(order, "total_amount", 0.0) or 0.0)
         grand += total
+        dtype = (getattr(order, "discount_type", None) or "").strip().lower() or None
+        dval = float(getattr(order, "discount_value", 0.0) or 0.0)
         payload.append(
             DailyOrderHistoryOrder(
                 id=int(order.id),
@@ -1072,6 +1081,11 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
                 kpay_amount=getattr(order, "kpay_amount", None),
                 mmqr_amount=getattr(order, "mmqr_amount", None),
                 mobile_money_amount=getattr(order, "mobile_money_amount", None),
+                cashier_name=cashier_display_name(order),
+                order_discount_type=dtype if dtype in ("percentage", "amount") else None,
+                order_discount_value=dval if dtype in ("percentage", "amount") else 0.0,
+                order_discount_amount=order_discount_amount(order),
+                item_discount_total=item_discount_total(order),
                 items=[_daily_history_line(oi) for oi in active_lines(order)],
             )
         )
@@ -1083,9 +1097,16 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
     )
 
 
+_DISCOUNT_FILTERS = ("all", "order", "item", "any")
+
+
 @router.get("/orders/daily-history", response_model=DailyOrderHistoryResponse)
 def list_daily_order_history(
     date: str = Query(..., description="Calendar day YYYY-MM-DD"),
+    discount: str = Query(
+        "all",
+        description="Filter: all | order (checkout discount) | item (line discount) | any",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
@@ -1094,13 +1115,23 @@ def list_daily_order_history(
         day = parse_history_date(date)
     except ValueError:
         raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from None
-    orders = query_daily_paid_orders(db, day)
+    normalized = (discount or "all").strip().lower()
+    if normalized not in _DISCOUNT_FILTERS:
+        raise HTTPException(
+            status_code=422,
+            detail="discount must be one of: all, order, item, any",
+        )
+    orders = query_daily_paid_orders(db, day, discount=normalized)  # type: ignore[arg-type]
     return _build_daily_history_response(day.isoformat(), orders)
 
 
 @router.get("/orders/daily-history/export")
 def export_daily_order_history_excel(
     date: str = Query(..., description="Calendar day YYYY-MM-DD"),
+    discount: str = Query(
+        "all",
+        description="Filter: all | order | item | any",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
@@ -1109,7 +1140,13 @@ def export_daily_order_history_excel(
         day = parse_history_date(date)
     except ValueError:
         raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from None
-    orders = query_daily_paid_orders(db, day)
+    normalized = (discount or "all").strip().lower()
+    if normalized not in _DISCOUNT_FILTERS:
+        raise HTTPException(
+            status_code=422,
+            detail="discount must be one of: all, order, item, any",
+        )
+    orders = query_daily_paid_orders(db, day, discount=normalized)  # type: ignore[arg-type]
     content = build_daily_history_xlsx(orders, day)
     filename = f"order-history-{day.isoformat()}.xlsx"
     return Response(
@@ -1507,6 +1544,7 @@ async def submit_order(
                 batch_number=print_meta["batch_number"],
                 order_type=order_type_value,
                 customer_name=customer_name_value,
+                waiter_name=getattr(current_user, "username", None),
             )
             db.commit()
             await enqueue_print_jobs(db, [job.id for job in jobs])
@@ -1635,6 +1673,8 @@ async def checkout_order(
     # Payment and voucher number are saved in one transaction. If another checkout took
     # the same number at the same moment (unique index), start over with the next one;
     # the payment is never lost because of a number clash (specs/feature-voucher-number).
+    # Stock (opt-in) is decremented in the same transaction — only after payment is valid.
+    stock_flipped: list = []
     for attempt in range(1, MAX_VOUCHER_ATTEMPTS + 1):
         order.total_amount = _round_money(final_total)
         order.discount_type = normalized_discount_type
@@ -1654,8 +1694,14 @@ async def checkout_order(
             table.status = "available"
         assign_voucher(db, order)
         try:
+            from services.menu_stock import apply_checkout_stock
+
+            stock_flipped = apply_checkout_stock(db, order)
             db.commit()
             break
+        except HTTPException:
+            db.rollback()
+            raise
         except IntegrityError as exc:
             db.rollback()
             if "voucher" not in str(getattr(exc, "orig", exc)).lower():
@@ -1684,6 +1730,11 @@ async def checkout_order(
         await manager.broadcast("order_completed", payload)
         if (order.order_type or "").strip().lower() == "takeaway":
             await manager.broadcast("takeaways_updated", payload)
+        for item in stock_flipped:
+            await manager.broadcast(
+                "menu_item_availability_toggled",
+                MenuItemResponse.model_validate(item).model_dump(mode="json"),
+            )
 
     # Re-load relationships for receipt + response after commit.
     order = (

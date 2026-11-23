@@ -135,10 +135,21 @@ def test_daily_history_export_xlsx(client, db_session, auth_headers):
     wb = load_workbook(BytesIO(res.content))
     ws = wb.active
     rows = list(ws.iter_rows(values_only=True))
-    assert rows[0] == ("Order ID", "Voucher No", "Time", "Item Details", "Qty", "Total Price")
+    assert rows[0] == (
+        "Order ID",
+        "Voucher No",
+        "Time",
+        "Cashier",
+        "Order Discount",
+        "Item Discount Total",
+        "Item Details",
+        "Qty",
+        "Total Price",
+    )
     data_rows = [r for r in rows[1:] if r and r[0] == order.id]
     assert len(data_rows) == 2
-    details = " ".join(str(r[3]) for r in data_rows)
+    # Columns: Order ID, Voucher, Time, Cashier, Order Discount, Item Discount, Item Details, …
+    details = " ".join(str(r[6]) for r in data_rows)
     assert "ပဲကြော်" in details
     assert "ပါဆယ်" in details
 

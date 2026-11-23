@@ -614,6 +614,101 @@ function bindSalesReportControls() {
     });
   }
   syncSalesReportPeriodInputs();
+  const itemDate = document.getElementById('item-sales-date');
+  if (itemDate && !itemDate.value) {
+    const dayInput = document.getElementById('sales-report-date');
+    itemDate.value = dayInput?.value || new Date().toISOString().slice(0, 10);
+  }
+  document.getElementById('btn-load-item-sales')?.addEventListener('click', () => {
+    loadItemSalesReport().catch((err) => console.error(err));
+  });
+}
+
+async function loadItemSalesReport() {
+  const dateEl = document.getElementById('item-sales-date');
+  const body = document.getElementById('item-sales-body');
+  const trendWrap = document.getElementById('item-sales-trend');
+  const date = (dateEl?.value || '').trim();
+  if (!date) {
+    if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">Pick a date first.</td></tr>';
+    return;
+  }
+  if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">Loading…</td></tr>';
+  if (trendWrap) trendWrap.classList.add('hidden');
+  const res = await fetch(`${API_BASE}/api/reports/item-sales?date=${encodeURIComponent(date)}`, {
+    headers: { ...window.auth.getAuthHeaders() },
+  });
+  if (window.auth && window.auth.checkUnauthorized(res)) return;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = typeof data.detail === 'string' ? data.detail : 'Failed to load item sales.';
+    if (body) body.innerHTML = `<tr><td colspan="3" class="py-4 text-red-600">${escapeHtml(msg)}</td></tr>`;
+    return;
+  }
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) {
+    if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">No paid item sales for this day.</td></tr>';
+    return;
+  }
+  body.innerHTML = items
+    .map(
+      (row) => `
+      <tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" data-item-sales-id="${row.menu_item_id}" data-item-sales-name="${escapeAttr(row.item_name)}">
+        <td class="py-2 pr-3 font-medium">${escapeHtml(row.item_name)}</td>
+        <td class="py-2 pr-3 text-right">${escapeHtml(String(row.quantity_sold))}</td>
+        <td class="py-2 text-right">${escapeHtml(formatMoney(row.revenue))}</td>
+      </tr>`
+    )
+    .join('');
+  body.querySelectorAll('[data-item-sales-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const id = Number(row.getAttribute('data-item-sales-id'));
+      const name = row.getAttribute('data-item-sales-name') || '';
+      if (!id) return;
+      loadItemSalesTrend(id, name, date).catch((err) => console.error(err));
+    });
+  });
+}
+
+async function loadItemSalesTrend(menuItemId, itemName, anchorDate) {
+  const trendWrap = document.getElementById('item-sales-trend');
+  const title = document.getElementById('item-sales-trend-title');
+  const body = document.getElementById('item-sales-trend-body');
+  if (!trendWrap || !body) return;
+  const end = new Date(`${anchorDate}T00:00:00`);
+  const start = new Date(end);
+  start.setDate(start.getDate() - 6);
+  const fromDate = start.toISOString().slice(0, 10);
+  const toDate = end.toISOString().slice(0, 10);
+  if (title) title.textContent = `Day-by-day: ${itemName} (${fromDate} → ${toDate})`;
+  body.innerHTML = '<tr><td colspan="3" class="py-3 text-slate-500">Loading…</td></tr>';
+  trendWrap.classList.remove('hidden');
+  const params = new URLSearchParams({
+    menu_item_id: String(menuItemId),
+    from_date: fromDate,
+    to_date: toDate,
+  });
+  const res = await fetch(`${API_BASE}/api/reports/item-sales/trend?${params.toString()}`, {
+    headers: { ...window.auth.getAuthHeaders() },
+  });
+  if (window.auth && window.auth.checkUnauthorized(res)) return;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = typeof data.detail === 'string' ? data.detail : 'Failed to load trend.';
+    body.innerHTML = `<tr><td colspan="3" class="py-3 text-red-600">${escapeHtml(msg)}</td></tr>`;
+    return;
+  }
+  const days = Array.isArray(data.days) ? data.days : [];
+  body.innerHTML = days
+    .map(
+      (d) => `
+      <tr class="border-b border-slate-100">
+        <td class="py-2 pr-3">${escapeHtml(d.date)}</td>
+        <td class="py-2 pr-3 text-right">${escapeHtml(String(d.quantity_sold))}</td>
+        <td class="py-2 text-right">${escapeHtml(formatMoney(d.revenue))}</td>
+      </tr>`
+    )
+    .join('');
 }
 
 function renderOverviewSummaryMetrics() {
@@ -1545,6 +1640,9 @@ function buildMenuItemPayloadFromForm() {
   const description = document.getElementById('item-description')?.value.trim() || null;
   const categoryId = parseInt(document.getElementById('item-category')?.value, 10);
   const isPromoted = !!document.getElementById('item-is-promoted')?.checked;
+  const trackStock = !!document.getElementById('item-track-stock')?.checked;
+  const stockQtyRaw = document.getElementById('item-stock-qty')?.value.trim() ?? '0';
+  const stockQty = Math.max(0, Math.floor(Number(stockQtyRaw || 0)));
   const modifiersConfig = readModifiersConfigFromEditor();
 
   if (!name) throw new Error('Item name is required.');
@@ -1558,6 +1656,9 @@ function buildMenuItemPayloadFromForm() {
   }
   if (taxType !== 'none' && (Number.isNaN(taxValue) || taxValue < 0)) {
     throw new Error('Tax value must be a valid number (0 or greater).');
+  }
+  if (Number.isNaN(stockQty) || stockQty < 0) {
+    throw new Error('Stock quantity must be 0 or greater.');
   }
 
   return {
@@ -1575,6 +1676,8 @@ function buildMenuItemPayloadFromForm() {
     image_url: null,
     is_available: true,
     is_promoted: isPromoted,
+    track_stock: trackStock,
+    stock_qty: stockQty,
     modifiers_config: modifiersConfig,
   };
 }
@@ -3615,6 +3718,8 @@ function resetMenuItemFormMode() {
   const taxTypeInput = document.getElementById('item-tax-type');
   const taxValueInput = document.getElementById('item-tax-value');
   const promotedInput = document.getElementById('item-is-promoted');
+  const trackStockInput = document.getElementById('item-track-stock');
+  const stockQtyInput = document.getElementById('item-stock-qty');
   if (nameInput) nameInput.value = '';
   if (priceInput) priceInput.value = '';
   if (descriptionInput) descriptionInput.value = '';
@@ -3622,6 +3727,8 @@ function resetMenuItemFormMode() {
   if (discountInput) discountInput.value = '';
   if (takeawayInput) takeawayInput.value = '';
   if (taxTypeInput) taxTypeInput.value = 'none';
+  if (trackStockInput) trackStockInput.checked = false;
+  if (stockQtyInput) stockQtyInput.value = '';
   if (taxValueInput) taxValueInput.value = '0';
   if (promotedInput) promotedInput.checked = false;
   syncTaxValueFieldState();
@@ -3660,6 +3767,10 @@ function startMenuItemEdit(itemId) {
   document.getElementById('item-category').value = String(item.category_id || '');
   const promotedInput = document.getElementById('item-is-promoted');
   if (promotedInput) promotedInput.checked = !!item.is_promoted;
+  const trackStockInput = document.getElementById('item-track-stock');
+  const stockQtyInput = document.getElementById('item-stock-qty');
+  if (trackStockInput) trackStockInput.checked = !!item.track_stock;
+  if (stockQtyInput) stockQtyInput.value = item.stock_qty != null ? Number(item.stock_qty) : 0;
   renderModifiersEditor(Array.isArray(item.modifiers_config) ? item.modifiers_config : []);
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -3889,6 +4000,47 @@ function filterMenu(categoryKey) {
   applyMenuCategoryFilter();
 }
 
+function menuItemCategoryName(categoryId) {
+  const cat = (categoriesCache || []).find((c) => Number(c.id) === Number(categoryId));
+  return cat?.name || '—';
+}
+
+function menuItemDisplayBasePrice(item) {
+  const price = Number(item.price || 0);
+  const dtype = String(item.discount_type || 'none').toLowerCase();
+  const dval = Number(item.discount_value || 0);
+  if (dtype === 'percentage' && dval > 0) return Math.max(0, price * (1 - Math.min(dval, 100) / 100));
+  if (dtype === 'fixed' && dval > 0) return Math.max(0, price - dval);
+  if (Number(item.discount_price) > 0) return Number(item.discount_price);
+  return price;
+}
+
+function menuItemPriceWithTax(item) {
+  const base = menuItemDisplayBasePrice(item);
+  const ttype = String(item.tax_type || 'none').toLowerCase();
+  const tval = Number(item.tax_value || 0);
+  if (ttype === 'percentage' && tval > 0) return base + base * (Math.min(tval, 100) / 100);
+  if (ttype === 'fixed' && tval > 0) return base + tval;
+  return base;
+}
+
+function menuItemDiscountLabel(item) {
+  const dtype = String(item.discount_type || 'none').toLowerCase();
+  const dval = Number(item.discount_value || 0);
+  if (dtype === 'percentage' && dval > 0) return `${dval}%`;
+  if (dtype === 'fixed' && dval > 0) return formatMoney(dval);
+  if (Number(item.discount_price) > 0) return formatMoney(Number(item.discount_price));
+  return '—';
+}
+
+function menuItemTaxLabel(item) {
+  const ttype = String(item.tax_type || 'none').toLowerCase();
+  const tval = Number(item.tax_value || 0);
+  if (ttype === 'percentage' && tval > 0) return `${tval}%`;
+  if (ttype === 'fixed' && tval > 0) return formatMoney(tval);
+  return '—';
+}
+
 function applyMenuCategoryFilter() {
   const list = document.getElementById('menu-items-list');
   if (!list) return;
@@ -3901,10 +4053,9 @@ function applyMenuCategoryFilter() {
   let emptyMsg = list.querySelector('[data-menu-filter-empty]');
   if (activeMenuCategoryId != null && visibleRows.length === 0) {
     if (!emptyMsg) {
-      emptyMsg = document.createElement('li');
+      emptyMsg = document.createElement('tr');
       emptyMsg.setAttribute('data-menu-filter-empty', '1');
-      emptyMsg.className = 'text-slate-500 py-2';
-      emptyMsg.textContent = 'No items in this category.';
+      emptyMsg.innerHTML = '<td colspan="10" class="py-3 text-slate-500">No items in this category.</td>';
       list.appendChild(emptyMsg);
     }
     emptyMsg.classList.remove('hidden');
@@ -3923,22 +4074,18 @@ function renderMenuItems(items) {
   const el = document.getElementById('menu-items-list');
   const isAdminPanel = isMenuAdminPanelRole(getCounterUserRole());
   if (!items.length) {
-    el.innerHTML = '<li class="text-slate-500">No menu items yet.</li>';
+    el.innerHTML = '<tr><td colspan="10" class="py-3 text-slate-500">No menu items yet.</td></tr>';
     return;
   }
   el.innerHTML = items
     .map((m) => {
       const available = m.is_available !== false;
-      const hasDiscount = Number(m.discount_price) > 0;
-      const priceLabel = hasDiscount
-        ? `<span class="truncate">${escapeHtml(m.name)} — <span class="line-through text-slate-400 text-xs">${formatMoney(Number(m.price))}</span> <span class="text-rose-600 font-semibold">${formatMoney(Number(m.discount_price))}</span></span>`
-        : `<span class="truncate">${escapeHtml(m.name)} — ${formatMoney(Number(m.price))}</span>`;
       const badge = available
         ? '<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Available</span>'
         : '<span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">Sold Out</span>';
       const promoted = m.is_promoted === true;
       const promotedBadge = promoted
-        ? '<span class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">★ Promoted</span>'
+        ? '<span class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold ml-1">★</span>'
         : '';
       const promoBtnLabel = promoted ? 'Unpromote' : 'Promote';
       const promoBtnClass = promoted ? 'bg-amber-700 hover:bg-amber-800' : 'bg-amber-500 hover:bg-amber-600';
@@ -3946,60 +4093,44 @@ function renderMenuItems(items) {
       const btnClass = available
         ? 'bg-red-600 hover:bg-red-700'
         : 'bg-emerald-600 hover:bg-emerald-700';
+      const parcel = m.takeaway_price != null && m.takeaway_price !== ''
+        ? formatMoney(Number(m.takeaway_price))
+        : '—';
+      const stockLabel = m.track_stock
+        ? String(Math.max(0, Math.floor(Number(m.stock_qty) || 0)))
+        : '—';
       const adminActions = `
-            <button
-              type="button"
-              data-toggle-promoted-id="${m.id}"
-              class="text-xs text-white px-3 py-1 rounded ${promoBtnClass}"
-            >
-              ${promoBtnLabel}
-            </button>
-            <button
-              type="button"
-              data-edit-menu-item-id="${m.id}"
-              class="text-xs text-white px-3 py-1 rounded bg-blue-600 hover:bg-blue-700"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              data-toggle-availability-id="${m.id}"
-              class="text-xs text-white px-3 py-1 rounded ${btnClass}"
-            >
-              ${btnLabel}
-            </button>
-            <button
-              type="button"
-              data-delete-menu-item-id="${m.id}"
-              class="text-xs text-white px-3 py-1 rounded bg-slate-700 hover:bg-slate-800"
-            >
-              Delete
-            </button>`;
+            <button type="button" data-toggle-promoted-id="${m.id}"
+              class="text-xs text-white px-2 py-1 rounded ${promoBtnClass}">${promoBtnLabel}</button>
+            <button type="button" data-edit-menu-item-id="${m.id}"
+              class="text-xs text-white px-2 py-1 rounded bg-blue-600 hover:bg-blue-700">Edit</button>
+            <button type="button" data-toggle-availability-id="${m.id}"
+              class="text-xs text-white px-2 py-1 rounded ${btnClass}">${btnLabel}</button>
+            <button type="button" data-delete-menu-item-id="${m.id}"
+              class="text-xs text-white px-2 py-1 rounded bg-slate-700 hover:bg-slate-800">Delete</button>`;
       const cashierToggle = `
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
               <span class="text-xs text-slate-600">${available ? 'In Stock' : 'Sold Out'}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                data-availability-switch-id="${m.id}"
+              <input type="checkbox" role="switch" data-availability-switch-id="${m.id}"
                 class="h-5 w-9 rounded-full appearance-none bg-slate-300 checked:bg-emerald-500 relative transition-colors cursor-pointer
                   before:content-[''] before:absolute before:top-0.5 before:left-0.5 before:h-4 before:w-4 before:rounded-full before:bg-white before:transition-transform
                   checked:before:translate-x-4"
                 ${available ? 'checked' : ''}
-                aria-label="${available ? 'Mark sold out' : 'Mark in stock'}"
-              />
+                aria-label="${available ? 'Mark sold out' : 'Mark in stock'}" />
             </label>`;
       return `
-        <li class="py-2 flex items-center justify-between gap-3" data-menu-category-id="${m.category_id}">
-          <div class="flex items-center gap-2 min-w-0">
-            ${priceLabel}
-            ${badge}
-            ${isAdminPanel ? promotedBadge : ''}
-          </div>
-          <div class="flex items-center gap-2 flex-wrap justify-end">
-            ${isAdminPanel ? adminActions : cashierToggle}
-          </div>
-        </li>
+        <tr class="border-b border-slate-100 align-middle" data-menu-category-id="${m.category_id}">
+          <td class="py-2 pr-3 font-medium">${escapeHtml(m.name)}${isAdminPanel ? promotedBadge : ''}</td>
+          <td class="py-2 pr-3 whitespace-nowrap">${escapeHtml(menuItemCategoryName(m.category_id))}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${formatMoney(Number(m.price || 0))}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${parcel}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${menuItemDiscountLabel(m)}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${menuItemTaxLabel(m)}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap font-semibold">${formatMoney(menuItemPriceWithTax(m))}</td>
+          <td class="py-2 pr-3">${badge}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">${escapeHtml(stockLabel)}</td>
+          <td class="py-2 text-right"><div class="flex flex-wrap gap-1 justify-end">${isAdminPanel ? adminActions : cashierToggle}</div></td>
+        </tr>
       `;
     })
     .join('');
@@ -4927,7 +5058,7 @@ async function loadMenuData() {
     console.error(menuItemsResult.reason);
     const menuList = document.getElementById('menu-items-list');
     if (menuList) {
-      menuList.innerHTML = '<li class="text-red-600">Error loading menu items.</li>';
+      menuList.innerHTML = '<tr><td colspan="10" class="py-3 text-red-600">Error loading menu items.</td></tr>';
     }
   }
 }

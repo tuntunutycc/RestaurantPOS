@@ -274,18 +274,20 @@ async def dispatch_kitchen_ticket(
     *,
     order_type: str = "dine_in",
     customer_name: str | None = None,
+    waiter_name: str | None = None,
     db: Session | None = None,
 ) -> None:
     """Dispatch a kitchen ticket.
 
     Preferred payload (one slip per line; modifiers under that line):
       ``{ item_name, quantity, note?, selected_modifiers?, is_takeaway?,
-          table_number, order_id, date }``
+          table_number, order_id, date, waiter_name? }``
 
     Optional combined multi-item payload still accepted (tests / tools):
       ``{ items: [{item_name, quantity, note?, selected_modifiers?}, ...],
-          table_number, order_id, date, batch_number? }``
+          table_number, order_id, date, batch_number?, waiter_name? }``
     """
+    waiter = waiter_name if waiter_name is not None else item_ticket.get("waiter_name")
     items = item_ticket.get("items")
     if isinstance(items, list) and items:
         ticket_text = build_batch_ticket_text(
@@ -296,6 +298,7 @@ async def dispatch_kitchen_ticket(
             created_at=str(item_ticket.get("date") or ""),
             order_type=order_type,
             customer_name=customer_name,
+            waiter_name=waiter,
             batch_number=(
                 int(item_ticket["batch_number"])
                 if item_ticket.get("batch_number") is not None
@@ -315,6 +318,7 @@ async def dispatch_kitchen_ticket(
             created_at=str(item_ticket.get("date") or ""),
             order_type=order_type,
             customer_name=customer_name,
+            waiter_name=waiter,
             selected_modifiers=item_ticket.get("selected_modifiers") or [],
             is_takeaway=bool(item_ticket.get("is_takeaway")),
         )

@@ -71,10 +71,12 @@ def _ticket_header_lines(
     created_at: str,
     order_type: str = "dine_in",
     customer_name: str | None = None,
+    waiter_name: str | None = None,
     title: str = "=== KITCHEN TICKET ===",
 ) -> list[str]:
     normalized_order_type = (order_type or "dine_in").strip().lower()
     customer = (customer_name or "").strip() or "Walk-in"
+    waiter = (waiter_name or "").strip() or "Unknown"
 
     if normalized_order_type == "takeaway":
         header_block = (
@@ -92,6 +94,7 @@ def _ticket_header_lines(
         f"Route: {route}",
         header_block,
         f"Order: #{order_id}",
+        f"Waiter: {waiter}",
         f"Time: {created_at}",
         "---------------------------------",
     ]
@@ -125,6 +128,7 @@ def build_ticket_text(
     created_at: str,
     order_type: str = "dine_in",
     customer_name: str | None = None,
+    waiter_name: str | None = None,
     selected_modifiers=None,
     is_takeaway: bool = False,
 ) -> str:
@@ -136,6 +140,7 @@ def build_ticket_text(
         created_at=created_at,
         order_type=order_type,
         customer_name=customer_name,
+        waiter_name=waiter_name,
         title="=== KITCHEN ITEM TICKET ===",
     )
     lines.extend(
@@ -160,6 +165,7 @@ def build_batch_ticket_text(
     created_at: str,
     order_type: str = "dine_in",
     customer_name: str | None = None,
+    waiter_name: str | None = None,
     batch_number: int | None = None,
     copy_number: int | None = None,
     copy_total: int | None = None,
@@ -176,11 +182,16 @@ def build_batch_ticket_text(
         created_at=created_at,
         order_type=order_type,
         customer_name=customer_name,
+        waiter_name=waiter_name,
         title="=== KITCHEN TICKET ===",
     )
     if batch_number is not None:
-        # Insert batch after Time line (index 4 is Time, 5 is separator)
-        lines.insert(5, f"Batch: #{batch_number}")
+        # Insert after Time line (Waiter is before Time; separator follows Time).
+        try:
+            time_idx = next(i for i, line in enumerate(lines) if line.startswith("Time:"))
+            lines.insert(time_idx + 1, f"Batch: #{batch_number}")
+        except StopIteration:
+            lines.append(f"Batch: #{batch_number}")
     if copy_number and copy_total and int(copy_total) > 1:
         lines.insert(0, banner_line(copy_banner_text(int(copy_number), int(copy_total))))
 
