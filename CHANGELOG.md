@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-25 — Receipt / kitchen slip time uses computer local clock
+
+### Summary
+Printed `Time:` on cashier receipts and kitchen slips now converts the stored UTC order timestamp to the **POS machine’s local timezone** (same as the computer clock). Before, the slip showed raw UTC, so Myanmar shops looked several hours early.
+
+### Changed
+- `services/slip_time.format_slip_datetime` + checkout/submit print paths in `routers/orders.py`
+
+### Tests
+- `tests/test_slip_time.py`
+
 ## 2026-11-23 — POS review features (waiter UX, kitchen waiter, menu table, item sales, discount filters, stock)
 
 ### Summary

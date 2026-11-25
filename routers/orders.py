@@ -1487,7 +1487,9 @@ async def submit_order(
     db.refresh(order)
 
     print_meta["order_id"] = order.id
-    print_meta["date"] = order.created_at.isoformat() if order.created_at else ""
+    from services.slip_time import format_slip_datetime
+
+    print_meta["date"] = format_slip_datetime(order.created_at) or ""
     print_meta["table_number"] = (
         table_number
         if table_number is not None
@@ -1792,8 +1794,9 @@ async def checkout_order(
             else:
                 table_name = getattr(getattr(order, "table", None), "name_or_number", None)
                 location_label = str(table_name) if table_name is not None else f"Table #{getattr(order, 'table_id', '')}"
-            created_at = getattr(order, "created_at", None)
-            created_at_str = created_at.isoformat(sep=" ", timespec="seconds") if created_at else None
+            from services.slip_time import format_slip_datetime
+
+            created_at_str = format_slip_datetime(getattr(order, "created_at", None))
             # Receipt footer: Subtotal = base+modifiers, Discount = item+order,
             # Tax separate, Grand = payable (line totals − order discount).
             # Payment math above stays on tax-inclusive line subtotals.
