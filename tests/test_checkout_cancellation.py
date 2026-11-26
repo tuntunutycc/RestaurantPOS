@@ -148,7 +148,7 @@ def test_table_released_when_last_item_cancelled(client, db_session, auth_header
 
     cancel = client.put(
         f"/api/orders/{order_id}/items/{item_id}/status",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
         json={"status": "cancelled"},
     )
     assert cancel.status_code == 200, cancel.text
@@ -213,7 +213,7 @@ def test_table_released_when_full_order_cancelled(client, db_session, auth_heade
 
     res = client.put(
         f"/api/orders/{order.id}/status",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
         json={"status": "cancelled"},
     )
     assert res.status_code == 200, res.text

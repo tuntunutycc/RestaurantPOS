@@ -298,7 +298,7 @@ def test_cancel_takeaway_order_item_without_table(client, db_session, auth_heade
 
     cancel = client.put(
         f"/api/orders/{order_id}/items/{item_id}/status",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
         json={"status": "cancelled"},
     )
     assert cancel.status_code == 200, cancel.text
@@ -350,7 +350,7 @@ def test_last_takeaway_item_cancel_auto_clears_from_active_list(client, db_sessi
 
     cancel = client.put(
         f"/api/orders/{order_id}/items/{item_id}/status",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
         json={"status": "cancelled"},
     )
     assert cancel.status_code == 200, cancel.text

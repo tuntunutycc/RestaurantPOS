@@ -342,6 +342,23 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         pass
+    # Cancel audit on order lines (existing menus/orders untouched; NULL until a cancel).
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE order_items ADD COLUMN cancelled_by_id INTEGER")
+            )
+    except Exception:
+        pass
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE order_items ADD COLUMN cancelled_at DATETIME")
+            )
+    except Exception:
+        pass
     try:
         from sqlalchemy import text
         with engine.begin() as conn:

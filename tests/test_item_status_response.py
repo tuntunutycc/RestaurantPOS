@@ -127,10 +127,11 @@ def test_serving_does_not_change_the_money(client, db_session, auth_headers):
 
 def test_cancel_item_lowers_the_total_and_keeps_ids(client, db_session, auth_headers):
     order_id, ids = _make_order(client, db_session, auth_headers)
-    headers = auth_headers("waiter")
-    before = client.get(f"/api/orders/{order_id}/details", headers=headers).json()
+    before = client.get(
+        f"/api/orders/{order_id}/details", headers=auth_headers("waiter")
+    ).json()
     price = before["items"][0]["subtotal"]
-    res = _put(client, headers, order_id, ids[0], "cancelled")
+    res = _put(client, auth_headers("cashier"), order_id, ids[0], "cancelled")
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["status"] != "cancelled"  # other lines still active
@@ -142,7 +143,7 @@ def test_cancel_item_lowers_the_total_and_keeps_ids(client, db_session, auth_hea
 
 def test_cancelling_the_last_active_item_cancels_the_order(client, db_session, auth_headers):
     order_id, ids = _make_order(client, db_session, auth_headers, count=1)
-    res = _put(client, auth_headers("waiter"), order_id, ids[0], "cancelled")
+    res = _put(client, auth_headers("cashier"), order_id, ids[0], "cancelled")
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["status"] == "cancelled"

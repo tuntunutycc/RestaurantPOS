@@ -1691,9 +1691,9 @@ function statusToggleButtonHtml(itemId, status) {
   return `<button type="button" data-toggle-served-item-id="${itemId}" data-next-status="served" class="text-xs px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700">✓ ${escapeHtml(t('mark_as_served', 'Mark as Served'))}</button>`;
 }
 
-function cancelButtonHtml(itemId, status) {
-  if (normalizeTrackingStatus(status) === 'cancelled') return '';
-  return `<button type="button" data-cancel-order-item-id="${itemId}" class="text-xs px-3 py-1.5 rounded border border-rose-500 text-rose-600 hover:bg-rose-50">✖ ${escapeHtml(t('cancel_item', 'Cancel Item'))}</button>`;
+function cancelButtonHtml(_itemId, _status) {
+  // Submitted-order cancel is admin/cashier only (fraud control). Waiter may still edit cart before Submit.
+  return '';
 }
 
 function isConfirmAccepted(result) {

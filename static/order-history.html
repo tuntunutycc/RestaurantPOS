@@ -12,13 +12,22 @@
     <div class="flex flex-wrap items-end justify-between gap-3 mb-6">
       <div>
         <h1 class="text-2xl font-bold text-slate-800">Daily Order History</h1>
-        <p class="text-sm text-slate-500">Paid orders for the selected day — Admin &amp; Cashier</p>
+        <p class="text-sm text-slate-500">Daily vouchers — Admin &amp; Cashier. Cancelled list is admin/root only.</p>
       </div>
       <div class="flex flex-wrap items-end gap-2">
         <div>
           <label for="history-date" class="block text-xs font-medium text-slate-600 mb-1">Date</label>
           <input type="date" id="history-date"
             class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white" />
+        </div>
+        <div id="history-status-wrap" class="hidden">
+          <label for="history-status-filter" class="block text-xs font-medium text-slate-600 mb-1">Status</label>
+          <select id="history-status-filter"
+            class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+            <option value="paid">Paid</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="all">Paid + Cancelled</option>
+          </select>
         </div>
         <div>
           <label for="history-discount-filter" class="block text-xs font-medium text-slate-600 mb-1">Discount filter</label>
@@ -50,7 +59,9 @@
         <table class="w-full text-sm text-slate-700">
           <thead class="bg-slate-50 border-b border-slate-200">
             <tr>
+              <th class="text-left px-4 py-2 font-semibold">Order #</th>
               <th class="text-left px-4 py-2 font-semibold">Voucher</th>
+              <th class="text-left px-4 py-2 font-semibold">Status</th>
               <th class="text-left px-4 py-2 font-semibold">Time</th>
               <th class="text-left px-4 py-2 font-semibold">Cashier</th>
               <th class="text-right px-4 py-2 font-semibold">Discounts</th>
@@ -59,7 +70,7 @@
             </tr>
           </thead>
           <tbody id="history-orders-body">
-            <tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">Select a date and click Load.</td></tr>
+            <tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">Select a date and click Load.</td></tr>
           </tbody>
         </table>
       </div>

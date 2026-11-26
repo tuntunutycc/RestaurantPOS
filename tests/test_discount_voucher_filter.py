@@ -97,9 +97,9 @@ def test_discount_filters_and_cashier(client, db_session, auth_headers, seed_use
 
     wb = load_workbook(BytesIO(export.content))
     rows = list(wb.active.iter_rows(values_only=True))
-    assert rows[0][3] == "Cashier"
-    assert rows[0][4] == "Order Discount"
-    assert rows[0][5] == "Item Discount Total"
+    assert rows[0][4] == "Cashier"
+    assert rows[0][5] == "Order Discount"
+    assert rows[0][6] == "Item Discount Total"
     data = [r for r in rows[1:] if r and r[0] in (with_order.id, with_item.id)]
     assert data
-    assert all(r[3] == cashier.username for r in data)
+    assert all(r[4] == cashier.username for r in data)

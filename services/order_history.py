@@ -1,4 +1,4 @@
-"""Daily paid-order history query + Excel (.xlsx) export."""
+"""Daily order history query + Excel (.xlsx) export (paid and/or cancelled)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session, joinedload
 from models import Order, OrderItem
 
 _PAID_STATUSES = ("paid", "completed")
+_CANCELLED_STATUSES = ("cancelled",)
 DiscountFilter = Literal["all", "order", "item", "any"]
+StatusFilter = Literal["paid", "cancelled", "all"]
 
 
 def parse_history_date(raw: str) -> date:
@@ -35,6 +37,23 @@ def active_lines(order: Order) -> list[OrderItem]:
         for oi in (order.order_items or [])
         if _item_status(oi) != "cancelled"
     ]
+
+
+def cancelled_lines(order: Order) -> list[OrderItem]:
+    return [
+        oi
+        for oi in (order.order_items or [])
+        if _item_status(oi) == "cancelled"
+    ]
+
+
+def history_lines_for_order(order: Order) -> list[OrderItem]:
+    """Paid view = active lines; cancelled order view = cancelled lines (audit)."""
+    status = str(getattr(order, "status", "") or "").strip().lower()
+    if status == "cancelled":
+        lines = cancelled_lines(order)
+        return lines or list(order.order_items or [])
+    return active_lines(order)
 
 
 def order_has_checkout_discount(order: Order) -> bool:
@@ -75,54 +94,83 @@ def cashier_display_name(order: Order) -> str | None:
     return name or None
 
 
+def cancelled_by_display_name(oi: OrderItem) -> str | None:
+    user = getattr(oi, "cancelled_by", None)
+    if user is not None and getattr(user, "username", None):
+        return str(user.username)
+    return None
+
+
+def query_daily_orders(
+    db: Session,
+    day: date,
+    *,
+    status: StatusFilter = "paid",
+    discount: DiscountFilter = "all",
+) -> list[Order]:
+    start, end = day_bounds(day)
+    normalized_status = (status or "paid").strip().lower()
+    if normalized_status == "cancelled":
+        status_filter = Order.status.in_(_CANCELLED_STATUSES)
+    elif normalized_status == "all":
+        status_filter = Order.status.in_(_PAID_STATUSES + _CANCELLED_STATUSES)
+    else:
+        status_filter = Order.status.in_(_PAID_STATUSES)
+
+    q = (
+        db.query(Order)
+        .options(
+            joinedload(Order.order_items).joinedload(OrderItem.menu_item),
+            joinedload(Order.order_items).joinedload(OrderItem.cancelled_by),
+            joinedload(Order.checked_out_by),
+        )
+        .filter(
+            status_filter,
+            Order.created_at >= start,
+            Order.created_at < end,
+        )
+    )
+    # Discount filters only apply to paid/completed bills.
+    if normalized_status != "cancelled":
+        normalized = (discount or "all").strip().lower()
+        if normalized == "order":
+            q = q.filter(
+                Order.discount_type.in_(("percentage", "amount")),
+                Order.discount_value > 0,
+            )
+        elif normalized == "item":
+            q = q.filter(
+                exists().where(
+                    OrderItem.order_id == Order.id,
+                    OrderItem.item_status != "cancelled",
+                    OrderItem.unit_discount_at_sale > 0,
+                )
+            )
+        elif normalized == "any":
+            q = q.filter(
+                or_(
+                    and_(
+                        Order.discount_type.in_(("percentage", "amount")),
+                        Order.discount_value > 0,
+                    ),
+                    exists().where(
+                        OrderItem.order_id == Order.id,
+                        OrderItem.item_status != "cancelled",
+                        OrderItem.unit_discount_at_sale > 0,
+                    ),
+                )
+            )
+    return q.order_by(Order.created_at.asc(), Order.id.asc()).all()
+
+
 def query_daily_paid_orders(
     db: Session,
     day: date,
     *,
     discount: DiscountFilter = "all",
 ) -> list[Order]:
-    start, end = day_bounds(day)
-    q = (
-        db.query(Order)
-        .options(
-            joinedload(Order.order_items).joinedload(OrderItem.menu_item),
-            joinedload(Order.checked_out_by),
-        )
-        .filter(
-            Order.status.in_(_PAID_STATUSES),
-            Order.created_at >= start,
-            Order.created_at < end,
-        )
-    )
-    normalized = (discount or "all").strip().lower()
-    if normalized == "order":
-        q = q.filter(
-            Order.discount_type.in_(("percentage", "amount")),
-            Order.discount_value > 0,
-        )
-    elif normalized == "item":
-        q = q.filter(
-            exists().where(
-                OrderItem.order_id == Order.id,
-                OrderItem.item_status != "cancelled",
-                OrderItem.unit_discount_at_sale > 0,
-            )
-        )
-    elif normalized == "any":
-        q = q.filter(
-            or_(
-                and_(
-                    Order.discount_type.in_(("percentage", "amount")),
-                    Order.discount_value > 0,
-                ),
-                exists().where(
-                    OrderItem.order_id == Order.id,
-                    OrderItem.item_status != "cancelled",
-                    OrderItem.unit_discount_at_sale > 0,
-                ),
-            )
-        )
-    return q.order_by(Order.created_at.asc(), Order.id.asc()).all()
+    """Backward-compatible alias: paid/completed only."""
+    return query_daily_orders(db, day, status="paid", discount=discount)
 
 
 def line_item_detail_text(oi: OrderItem) -> str:
@@ -150,6 +198,9 @@ def line_item_detail_text(oi: OrderItem) -> str:
     note = (getattr(oi, "note", None) or getattr(oi, "special_instructions", None) or "").strip()
     if note:
         parts.append(f"Note: {note}")
+    if _item_status(oi) == "cancelled":
+        who = cancelled_by_display_name(oi) or "Unknown"
+        parts.append(f"Cancelled by: {who}")
     return " | ".join(parts)
 
 
@@ -168,6 +219,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
         [
             "Order ID",
             "Voucher No",
+            "Status",
             "Time",
             "Cashier",
             "Order Discount",
@@ -175,6 +227,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
             "Item Details",
             "Qty",
             "Total Price",
+            "Cancelled By",
         ]
     )
 
@@ -188,19 +241,22 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
         cashier = cashier_display_name(order) or ""
         order_disc = order_discount_amount(order)
         item_disc = item_discount_total(order)
-        lines = active_lines(order)
+        order_status = str(getattr(order, "status", "") or "")
+        lines = history_lines_for_order(order)
         if not lines:
             ws.append(
                 [
                     int(order.id),
                     order.voucher_no or "",
+                    order_status,
                     time_label,
                     cashier,
                     order_disc,
                     item_disc,
-                    "(no active items)",
+                    "(no items)",
                     0,
                     float(getattr(order, "total_amount", 0.0) or 0.0),
+                    "",
                 ]
             )
             continue
@@ -209,6 +265,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
                 [
                     int(order.id),
                     order.voucher_no or "",
+                    order_status,
                     time_label,
                     cashier,
                     order_disc,
@@ -216,6 +273,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
                     line_item_detail_text(oi),
                     int(getattr(oi, "quantity", 1) or 1),
                     float(getattr(oi, "subtotal", 0.0) or 0.0),
+                    cancelled_by_display_name(oi) or "",
                 ]
             )
 

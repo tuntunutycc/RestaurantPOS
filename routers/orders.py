@@ -15,12 +15,10 @@ from sqlalchemy.orm import Session, joinedload
 from auth import get_current_user, require_roles
 from database import get_db
 from models import MenuItem, Order, OrderItem, Table, User
-from rbac import CHECKOUT_ROLES, ORDER_HISTORY_ROLES, POS_ORDER_ROLES
+from rbac import CHECKOUT_ROLES, ORDER_CANCEL_ROLES, ORDER_HISTORY_ROLES, POS_ORDER_ROLES
 from services.order_history import (
-    active_lines,
     build_daily_history_xlsx,
     parse_history_date,
-    query_daily_paid_orders,
 )
 from services.item_names import order_line_display_name
 from services.menu_links import resolve_linked_modifier
@@ -69,6 +67,17 @@ logger = logging.getLogger(__name__)
 OPEN_ORDER_STATUSES = ("open", "dining")
 DELETED_ITEM_LABEL = "[Deleted Item]"
 DELETED_USER_LABEL = "[Deleted User]"
+_ORDER_CANCEL_ROLE_SET = frozenset(str(r).lower() for r in ORDER_CANCEL_ROLES)
+
+
+def _require_order_cancel_role(user: User) -> None:
+    """Submitted-order cancel is admin/cashier/root only (not waiter)."""
+    role = str(getattr(user, "role", "") or "").strip().lower()
+    if role not in _ORDER_CANCEL_ROLE_SET:
+        raise HTTPException(
+            status_code=403,
+            detail="Only admin or cashier can cancel submitted order items",
+        )
 
 
 def _normalized_item_status_value(item_status) -> str:
@@ -134,11 +143,25 @@ def _release_table_if_order_fully_cancelled(db: Session, order: Order) -> tuple[
     return table, order_auto_cancelled
 
 
-def _cancel_order_items_and_release_table(db: Session, order: Order) -> Table | None:
+def _stamp_line_cancelled(oi: OrderItem, actor: User | None) -> None:
+    """Mark a line cancelled and record who/when (safe no-op if already cancelled)."""
+    if _normalized_item_status_value(getattr(oi, "item_status", None)) == "cancelled":
+        return
+    oi.item_status = "cancelled"
+    if actor is not None and getattr(actor, "id", None) is not None:
+        oi.cancelled_by_id = int(actor.id)
+    if getattr(oi, "cancelled_at", None) is None:
+        from datetime import datetime
+
+        oi.cancelled_at = datetime.utcnow()
+
+
+def _cancel_order_items_and_release_table(
+    db: Session, order: Order, actor: User | None = None
+) -> Table | None:
     """Mark all items cancelled, finalize order, and release dine-in table."""
     for oi in order.order_items or []:
-        if _normalized_item_status_value(getattr(oi, "item_status", None)) != "cancelled":
-            oi.item_status = "cancelled"
+        _stamp_line_cancelled(oi, actor)
 
     order_status = str(getattr(order, "status", "") or "").strip().lower()
     if order_status != "paid":
@@ -974,7 +997,10 @@ async def update_order_status(
     normalized_status = (body.status or "").strip().lower()
     released_table = None
     if normalized_status == "cancelled":
-        released_table = _cancel_order_items_and_release_table(db, order)
+        _require_order_cancel_role(current_user)
+        released_table = _cancel_order_items_and_release_table(
+            db, order, actor=current_user
+        )
     else:
         order.status = normalized_status
 
@@ -993,7 +1019,7 @@ async def cancel_order(
     request: Request,
     order_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(POS_ORDER_ROLES)),
+    current_user: User = Depends(require_roles(ORDER_CANCEL_ROLES)),
 ):
     """Cancel an entire active order, release its table if any, and broadcast realtime updates."""
     order = (
@@ -1011,7 +1037,9 @@ async def cancel_order(
     if order_status == "cancelled":
         raise HTTPException(status_code=400, detail="Order is already cancelled")
 
-    released_table = _cancel_order_items_and_release_table(db, order)
+    released_table = _cancel_order_items_and_release_table(
+        db, order, actor=current_user
+    )
     db.commit()
     db.refresh(order)
     await _broadcast_order_cancelled(request, order, released_table)
@@ -1042,6 +1070,8 @@ def _daily_history_line(oi: OrderItem) -> DailyOrderHistoryLine:
                     linked_menu_item_id=raw.get("linked_menu_item_id"),
                 )
             )
+    from services.order_history import cancelled_by_display_name
+
     return DailyOrderHistoryLine(
         id=int(oi.id),
         menu_item_name=_display_menu_item_name(oi),
@@ -1050,12 +1080,16 @@ def _daily_history_line(oi: OrderItem) -> DailyOrderHistoryLine:
         is_takeaway=bool(getattr(oi, "is_takeaway", False)),
         selected_modifiers=modifiers,
         note=(getattr(oi, "note", None) or getattr(oi, "special_instructions", None)),
+        item_status=_normalized_item_status_value(getattr(oi, "item_status", None)),
+        cancelled_by_name=cancelled_by_display_name(oi),
+        cancelled_at=getattr(oi, "cancelled_at", None),
     )
 
 
 def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyOrderHistoryResponse:
     from services.order_history import (
         cashier_display_name,
+        history_lines_for_order,
         item_discount_total,
         order_discount_amount,
     )
@@ -1071,6 +1105,7 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
             DailyOrderHistoryOrder(
                 id=int(order.id),
                 voucher_no=order.voucher_no,
+                status=str(getattr(order, "status", "") or ""),
                 created_at=order.created_at,
                 total_amount=total,
                 order_type=getattr(order, "order_type", "dine_in") or "dine_in",
@@ -1086,7 +1121,7 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
                 order_discount_value=dval if dtype in ("percentage", "amount") else 0.0,
                 order_discount_amount=order_discount_amount(order),
                 item_discount_total=item_discount_total(order),
-                items=[_daily_history_line(oi) for oi in active_lines(order)],
+                items=[_daily_history_line(oi) for oi in history_lines_for_order(order)],
             )
         )
     return DailyOrderHistoryResponse(
@@ -1098,6 +1133,22 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
 
 
 _DISCOUNT_FILTERS = ("all", "order", "item", "any")
+_HISTORY_STATUS_FILTERS = ("paid", "cancelled", "all")
+_HISTORY_CANCELLED_VIEW_ROLES = frozenset({"root", "admin"})
+
+
+def _normalize_history_status(raw: str) -> str:
+    return (raw or "paid").strip().lower() or "paid"
+
+
+def _require_history_status_allowed(user: User, status: str) -> None:
+    if status in ("cancelled", "all"):
+        role = str(getattr(user, "role", "") or "").strip().lower()
+        if role not in _HISTORY_CANCELLED_VIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Only admin can view cancelled order history",
+            )
 
 
 @router.get("/orders/daily-history", response_model=DailyOrderHistoryResponse)
@@ -1107,10 +1158,16 @@ def list_daily_order_history(
         "all",
         description="Filter: all | order (checkout discount) | item (line discount) | any",
     ),
+    status: str = Query(
+        "paid",
+        description="paid (default) | cancelled | all — cancelled/all are admin/root only",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
-    """Paid/completed orders for one day (Admin/Cashier)."""
+    """Daily orders for one day (Admin/Cashier). Cancelled list is admin/root only."""
+    from services.order_history import query_daily_orders
+
     try:
         day = parse_history_date(date)
     except ValueError:
@@ -1121,7 +1178,16 @@ def list_daily_order_history(
             status_code=422,
             detail="discount must be one of: all, order, item, any",
         )
-    orders = query_daily_paid_orders(db, day, discount=normalized)  # type: ignore[arg-type]
+    status_norm = _normalize_history_status(status)
+    if status_norm not in _HISTORY_STATUS_FILTERS:
+        raise HTTPException(
+            status_code=422,
+            detail="status must be one of: paid, cancelled, all",
+        )
+    _require_history_status_allowed(current_user, status_norm)
+    orders = query_daily_orders(
+        db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
+    )
     return _build_daily_history_response(day.isoformat(), orders)
 
 
@@ -1132,10 +1198,16 @@ def export_daily_order_history_excel(
         "all",
         description="Filter: all | order | item | any",
     ),
+    status: str = Query(
+        "paid",
+        description="paid | cancelled | all — cancelled/all admin/root only",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
-    """Download daily paid orders as .xlsx (one row per line item)."""
+    """Download daily orders as .xlsx (one row per line item)."""
+    from services.order_history import query_daily_orders
+
     try:
         day = parse_history_date(date)
     except ValueError:
@@ -1146,7 +1218,16 @@ def export_daily_order_history_excel(
             status_code=422,
             detail="discount must be one of: all, order, item, any",
         )
-    orders = query_daily_paid_orders(db, day, discount=normalized)  # type: ignore[arg-type]
+    status_norm = _normalize_history_status(status)
+    if status_norm not in _HISTORY_STATUS_FILTERS:
+        raise HTTPException(
+            status_code=422,
+            detail="status must be one of: paid, cancelled, all",
+        )
+    _require_history_status_allowed(current_user, status_norm)
+    orders = query_daily_orders(
+        db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
+    )
     content = build_daily_history_xlsx(orders, day)
     filename = f"order-history-{day.isoformat()}.xlsx"
     return Response(
@@ -1235,8 +1316,11 @@ async def update_order_item_status(
             status_code=400,
             detail=f"Invalid status '{body.status}'. Allowed: pending, cooking, served, cancelled",
         )
-
-    oi.item_status = normalized_status
+    if normalized_status == "cancelled":
+        _require_order_cancel_role(current_user)
+        _stamp_line_cancelled(oi, current_user)
+    else:
+        oi.item_status = normalized_status
     # Paid orders store tax-inclusive totals from checkout; never overwrite with pre-tax recalculation.
     order_status = str(getattr(order, "status", "") or "").strip().lower()
     if order_status != "paid":

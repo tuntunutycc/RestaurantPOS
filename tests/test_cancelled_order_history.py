@@ -1,0 +1,126 @@
+"""Admin can browse cancelled orders; cancel stamps cancelled_by."""
+
+from datetime import datetime
+
+from models import Category, MenuItem, Order, OrderItem, Table, Zone
+
+
+def test_cancel_stamps_actor_and_admin_can_list(
+    client, db_session, auth_headers, seed_users
+):
+    zone = Zone(name="CH-Z")
+    db_session.add(zone)
+    db_session.flush()
+    table = Table(name="CH-T", zone_id=zone.id, status="available")
+    db_session.add(table)
+    db_session.flush()
+    cat = Category(name="CH-C", printer_route="food")
+    db_session.add(cat)
+    db_session.flush()
+    item = MenuItem(
+        name="CH Tea",
+        price=1000.0,
+        category_id=cat.id,
+        is_available=True,
+        modifiers_config=[],
+    )
+    db_session.add(item)
+    db_session.commit()
+    db_session.refresh(table)
+    db_session.refresh(item)
+
+    submit = client.post(
+        "/api/orders/submit",
+        headers=auth_headers("waiter"),
+        json={
+            "table_id": table.id,
+            "order_type": "dine_in",
+            "items": [{"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []}],
+        },
+    )
+    assert submit.status_code == 200, submit.text
+    order_id = submit.json()["id"]
+    # Pin created_at so daily history day filter matches.
+    order = db_session.query(Order).filter(Order.id == order_id).one()
+    order.created_at = datetime(2026, 11, 26, 10, 0, 0)
+    db_session.commit()
+
+    details = client.get(
+        f"/api/orders/{order_id}/details", headers=auth_headers("waiter")
+    )
+    item_id = details.json()["items"][0]["id"]
+
+    cancel = client.put(
+        f"/api/orders/{order_id}/items/{item_id}/status",
+        headers=auth_headers("cashier"),
+        json={"status": "cancelled"},
+    )
+    assert cancel.status_code == 200, cancel.text
+
+    line = db_session.query(OrderItem).filter(OrderItem.id == item_id).one()
+    db_session.refresh(line)
+    assert line.item_status == "cancelled"
+    assert line.cancelled_by_id == seed_users["cashier"].id
+    assert line.cancelled_at is not None
+
+    admin_list = client.get(
+        "/api/orders/daily-history?date=2026-11-26&status=cancelled",
+        headers=auth_headers("admin"),
+    )
+    assert admin_list.status_code == 200, admin_list.text
+    body = admin_list.json()
+    assert body["order_count"] == 1
+    row = body["orders"][0]
+    assert row["id"] == order_id
+    assert row["status"] == "cancelled"
+    assert row["items"][0]["cancelled_by_name"] == seed_users["cashier"].username
+
+    cashier_blocked = client.get(
+        "/api/orders/daily-history?date=2026-11-26&status=cancelled",
+        headers=auth_headers("cashier"),
+    )
+    assert cashier_blocked.status_code == 403, cashier_blocked.text
+
+
+def test_paid_history_default_unchanged(client, db_session, auth_headers):
+    cat = Category(name="PH-C", printer_route="food")
+    db_session.add(cat)
+    db_session.flush()
+    item = MenuItem(
+        name="PH Noodle",
+        price=2000.0,
+        category_id=cat.id,
+        is_available=True,
+        modifiers_config=[],
+    )
+    db_session.add(item)
+    db_session.flush()
+    order = Order(
+        status="paid",
+        total_amount=2000.0,
+        order_type="takeaway",
+        payment_method="cash",
+        created_at=datetime(2026, 11, 26, 12, 0, 0),
+    )
+    db_session.add(order)
+    db_session.flush()
+    db_session.add(
+        OrderItem(
+            order_id=order.id,
+            menu_item_id=item.id,
+            quantity=1,
+            subtotal=2000.0,
+            menu_item_name_at_sale="PH Noodle",
+            item_status="served",
+            selected_modifiers=[],
+        )
+    )
+    db_session.commit()
+
+    res = client.get(
+        "/api/orders/daily-history?date=2026-11-26",
+        headers=auth_headers("cashier"),
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["order_count"] == 1
+    assert res.json()["orders"][0]["status"] == "paid"

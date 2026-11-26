@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-11-26 — Cancelled order history (admin) + cancel actor stamp
+
+### Summary
+Admin/root can browse **Cancelled** (or Paid+Cancelled) orders on Order History by day, see Order #, lines, and **who cancelled**. Cancelling a line now stores `cancelled_by_id` + `cancelled_at` (startup ALTER only; existing menu/orders kept). Cashier still sees paid history only.
+
+### Added / changed
+- `order_items.cancelled_by_id`, `cancelled_at` (nullable ALTER)
+- `GET /api/orders/daily-history?status=paid|cancelled|all` (cancelled/all → admin/root)
+- Order History UI status filter (admin); Excel Status + Cancelled By columns
+
+### Spec / tests
+- `specs/feature-order-cancellation/`; `tests/test_cancelled_order_history.py`
+
+## 2026-11-26 — Submitted-order cancel: admin and cashier only
+
+### Summary
+Waiters can no longer cancel items after Submit (reduces cash-skimming risk). Admin, cashier, and root can cancel. Cashier billing shows **Cancel Item** per line. Waiter cart edits before Submit are unchanged.
+
+### Changed
+- `ORDER_CANCEL_ROLES`; item/bulk/legacy cancel paths enforce it
+- Waiter UI: Cancel Item removed; Cashier checkout pane: Cancel Item added
+
+### Spec / tests
+- `specs/feature-order-cancellation/`; `tests/test_order_cancel_rbac.py`
+
+## 2026-11-25 — Cashier (and admin) can set menu stock_qty
+
+### Summary
+Admin and cashier can update remaining `stock_qty` for items that already have stock tracking on. Turning tracking on/off stays admin-only. Setting qty to 0 marks the item sold out; restocking does not auto-enable.
+
+### Added
+- `PATCH /api/menu-items/{id}/stock` (`MENU_STOCK_QTY_ROLES`)
+- Counter Menu table: qty input + Save on tracked rows (admin + cashier views)
+
+### Spec
+- `specs/feature-menu-stock/`; `api-reference.md`
+
+### Tests
+- `tests/test_menu_stock_qty_rbac.py`
+
 ## 2026-11-25 — Receipt / kitchen slip time uses computer local clock
 
 ### Summary

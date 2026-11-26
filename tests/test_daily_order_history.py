@@ -138,6 +138,7 @@ def test_daily_history_export_xlsx(client, db_session, auth_headers):
     assert rows[0] == (
         "Order ID",
         "Voucher No",
+        "Status",
         "Time",
         "Cashier",
         "Order Discount",
@@ -145,11 +146,12 @@ def test_daily_history_export_xlsx(client, db_session, auth_headers):
         "Item Details",
         "Qty",
         "Total Price",
+        "Cancelled By",
     )
     data_rows = [r for r in rows[1:] if r and r[0] == order.id]
     assert len(data_rows) == 2
-    # Columns: Order ID, Voucher, Time, Cashier, Order Discount, Item Discount, Item Details, …
-    details = " ".join(str(r[6]) for r in data_rows)
+    # Columns: … Item Details is index 7 after Status was inserted.
+    details = " ".join(str(r[7]) for r in data_rows)
     assert "ပဲကြော်" in details
     assert "ပါဆယ်" in details
 

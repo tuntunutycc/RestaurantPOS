@@ -58,7 +58,7 @@ def test_cancel_order_frees_table_and_sets_status(client, db_session, auth_heade
 
     res = client.post(
         f"/api/orders/{order.id}/cancel",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
     )
     assert res.status_code == 200, res.text
     body = res.json()
@@ -133,6 +133,6 @@ def test_cancel_paid_order_rejected(client, db_session, auth_headers):
 
     res = client.post(
         f"/api/orders/{order.id}/cancel",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
     )
     assert res.status_code == 400, res.text

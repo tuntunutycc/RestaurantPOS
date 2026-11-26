@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from auth import get_current_user, require_roles
 from database import get_db
 from models import Category, MenuItem, Order, OrderItem, User
-from rbac import ADMIN_PANEL_ROLES, MENU_AVAILABILITY_ROLES
+from rbac import ADMIN_PANEL_ROLES, MENU_AVAILABILITY_ROLES, MENU_STOCK_QTY_ROLES
 from schemas import (
     CategoryCreate,
     CategoryResponse,
@@ -21,6 +21,7 @@ from schemas import (
     MenuItemAvailabilityUpdate,
     MenuItemCreate,
     MenuItemResponse,
+    MenuItemStockQtyUpdate,
     MenuItemUpdate,
     MAX_MENU_MONEY,
 )
@@ -461,6 +462,52 @@ async def set_menu_item_availability(
             "menu_item_availability_toggled",
             item_response.model_dump(mode="json"),
         )
+    return item_response
+
+
+@router.patch("/menu-items/{item_id}/stock", response_model=MenuItemResponse)
+async def set_menu_item_stock_qty(
+    request: Request,
+    item_id: int,
+    body: MenuItemStockQtyUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(MENU_STOCK_QTY_ROLES)),
+):
+    """Set remaining stock_qty. Admin and cashier. track_stock stays admin-only on create/update."""
+    db_item = (
+        db.query(MenuItem)
+        .filter(MenuItem.id == item_id, MenuItem.is_deleted.is_(False))
+        .first()
+    )
+    if not db_item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    if not bool(getattr(db_item, "track_stock", False)):
+        raise HTTPException(
+            status_code=400,
+            detail="Stock tracking is not enabled for this item. Ask an admin to turn it on.",
+        )
+
+    db_item.stock_qty = int(body.stock_qty)
+    flipped_unavailable = False
+    # Match checkout: qty 0 ⇒ sold out. Restock does not auto-enable.
+    if db_item.stock_qty <= 0:
+        db_item.stock_qty = 0
+        if bool(getattr(db_item, "is_available", True)):
+            db_item.is_available = False
+            flipped_unavailable = True
+
+    db.commit()
+    db.refresh(db_item)
+
+    item_response = MenuItemResponse.model_validate(db_item)
+    manager = getattr(request.app.state, "ws_manager", None)
+    if manager:
+        await manager.broadcast("menu_item_updated", item_response.model_dump(mode="json"))
+        if flipped_unavailable:
+            await manager.broadcast(
+                "menu_item_availability_toggled",
+                item_response.model_dump(mode="json"),
+            )
     return item_response
 
 

@@ -600,6 +600,12 @@ class MenuItemAvailabilityUpdate(BaseModel):
     is_available: bool
 
 
+class MenuItemStockQtyUpdate(BaseModel):
+    """Set remaining stock quantity. Admin and cashier; item must have track_stock."""
+
+    stock_qty: int = Field(..., ge=0)
+
+
 MENU_BACKUP_FORMAT = "restaurantpos.menu_backup"
 MENU_BACKUP_VERSION = 1
 # Hidden bucket used by soft-delete / category cleanup; never part of a backup file.
@@ -1299,7 +1305,7 @@ class PromotedStaffSalesResponse(BaseModel):
 
 
 class DailyOrderHistoryLine(BaseModel):
-    """One active (non-cancelled) line on a paid order for daily history."""
+    """One line on a daily history order (active for paid; cancelled lines for cancelled orders)."""
 
     id: int
     menu_item_name: str
@@ -1308,14 +1314,18 @@ class DailyOrderHistoryLine(BaseModel):
     is_takeaway: bool = False
     selected_modifiers: List[SelectedModifier] = Field(default_factory=list)
     note: str | None = None
+    item_status: str | None = None
+    cancelled_by_name: str | None = None
+    cancelled_at: datetime | None = None
 
 
 class DailyOrderHistoryOrder(BaseModel):
-    """Paid order summary for one calendar day (includes lines for detail modal)."""
+    """Daily order summary (paid and/or cancelled) with lines for detail modal."""
 
     id: int
-    # Daily voucher number (YYYYMMDD-NNNN); null for orders made before the feature.
+    # Daily voucher number (YYYYMMDD-NNNN); null for unpaid / cancelled / pre-feature.
     voucher_no: str | None = None
+    status: str = "paid"
     created_at: datetime
     total_amount: float
     order_type: str = "dine_in"

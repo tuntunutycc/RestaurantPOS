@@ -66,6 +66,7 @@ Body: login requests accept optional `device_id` for session binding.
 | POST | `/api/menu-items/upload` | **`root`, `admin` only** (price finite, `0 … 1,000,000,000`; name 1–255; category must exist) |
 | PUT | `/api/menu-items/{item_id}` | **`root`, `admin` only** (partial update). Money fields finite and `0 … 1,000,000,000`; percentages ≤ 100; name not blank; `category_id` must exist (`404`); an explicit `null` for a required field → `422`. See `specs/feature-menu-price-safety` |
 | PATCH | `/api/menu-items/{item_id}/availability` | **`root`, `admin`, `cashier`** — body `{ "is_available": boolean }` |
+| PATCH | `/api/menu-items/{item_id}/stock` | **`root`, `admin`, `cashier`** — body `{ "stock_qty": int ≥ 0 }`. Requires `track_stock=true` else `400`. Qty `0` marks unavailable; raising qty does not auto-enable. `track_stock` on/off stays create/PUT admin-only. |
 | PUT | `/api/menu-items/{item_id}/toggle-promoted` | `root`, `admin` |
 | PUT | `/api/menu-items/{item_id}/toggle-availability` | `root`, `admin` (legacy flip; prefer PATCH) |
 | DELETE | `/api/menu-items/{item_id}` | **`root`, `admin` only**. `400` while another (non-deleted) item has an add-on **linked** to it; `detail` names the holders, e.g. `Cannot delete 'Egg' because it is linked as an add-on by: Noodle Soup (id 12), … Remove the link first.` (first 20 listed, then `and N more`). See `specs/feature-linked-addons` |
@@ -132,12 +133,12 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/active-takeaways` | `list[ActiveTakeawayOrderResponse]` | `order_type=takeaway`, not paid/cancelled |
 | GET | `/api/orders/tables` | `list[OrderResponseDetail]` | Checkout-ready tables: one canonical order per table, sorted by table. Takeaway orders (no table) are not listed here, use `GET /api/orders/active-takeaways`. Never `500` because of an open takeaway. |
 | GET | `/api/orders/active-by-table/{table_id}` | `OrderResponseDetail` | |
-| GET | `/api/orders/daily-history?date=&discount=` | `DailyOrderHistoryResponse` | Optional `discount=all\|order\|item\|any`. Each order carries `voucher_no`, payment splits, `cashier_name`, `order_discount_*`, `item_discount_total`. **Paid/completed** for one day; roles `ORDER_HISTORY_ROLES` (`root`/`admin`/`cashier`) |
-| GET | `/api/orders/daily-history/export?date=&discount=` | `.xlsx` download | Same filter; columns Order ID, Voucher No, Time, Cashier, Order Discount, Item Discount Total, Item Details, Qty, Total Price |
+| GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → **admin/root only** (`403` for cashier). Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` for paid. |
+| GET | `/api/orders/daily-history/export?date=&discount=&status=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
 | PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy bulk cancel path |
-| POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | API/test whole-order cancel |
+| POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |
 | GET | `/api/orders/{order_id}/details` | `OrderDetailsResponse` | **Full breakdown** + item snapshots |
-| PUT | `/api/orders/{order_id}/items/{item_id}/status` | `OrderDetailsResponse` | Item status incl. `cancelled`. Same body as `GET .../details` (items carry `id` / `menu_item_id`, plus `breakdown_*`) so a client can redraw from it. Before 2026-11-18 it returned `OrderResponseDetail` (no item `id`) |
+| PUT | `/api/orders/{order_id}/items/{item_id}/status` | `OrderDetailsResponse` | `pending`/`cooking`/`served` for POS roles; **`cancelled` requires root/admin/cashier** (waiter `403`). Same body as `GET .../details` |
 | POST | `/api/orders/submit` | `OrderSubmitResponse` | **Primary** submit; batching + kitchen slips queued (`warning` = printer already offline, or slips not queued) |
 
 ### Checkout (`CHECKOUT_ROLES`: root, admin, cashier)

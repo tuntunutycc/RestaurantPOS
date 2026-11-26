@@ -42,18 +42,44 @@
     return (el?.value || '').trim();
   }
 
+  function currentUserRole() {
+    try {
+      return String(window.auth?.getUser?.()?.role || '').toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function canViewCancelledHistory() {
+    const role = currentUserRole();
+    return role === 'root' || role === 'admin';
+  }
+
   function selectedDiscountFilter() {
     const el = document.getElementById('history-discount-filter');
     return (el?.value || 'all').trim() || 'all';
   }
 
+  function selectedStatusFilter() {
+    if (!canViewCancelledHistory()) return 'paid';
+    const el = document.getElementById('history-status-filter');
+    return (el?.value || 'paid').trim() || 'paid';
+  }
+
   function historyQuery() {
     const params = new URLSearchParams();
     params.set('date', selectedDate());
+    const status = selectedStatusFilter();
+    if (status && status !== 'paid') params.set('status', status);
     const discount = selectedDiscountFilter();
     if (discount && discount !== 'all') params.set('discount', discount);
     return params.toString();
   }
+
+  (function showStatusFilterForAdmin() {
+    const wrap = document.getElementById('history-status-wrap');
+    if (wrap && canViewCancelledHistory()) wrap.classList.remove('hidden');
+  })();
 
   function discountSummary(order) {
     const parts = [];
@@ -72,7 +98,7 @@
       return;
     }
     if (body) {
-      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>';
     }
     try {
       const res = await fetch(`${API_BASE}/api/orders/daily-history?${historyQuery()}`, {
@@ -83,15 +109,26 @@
       if (!res.ok) {
         const msg = data.detail || 'Failed to load order history';
         if (window.toast?.error) window.toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
-        if (body) body.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
+        if (body) body.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
         return;
       }
       renderHistory(data);
     } catch (err) {
       console.error(err);
       if (window.toast?.error) window.toast.error('Failed to load order history');
-      if (body) body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>';
+      if (body) body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>';
     }
+  }
+
+  function statusBadge(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'cancelled') {
+      return '<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">Cancelled</span>';
+    }
+    if (s === 'paid' || s === 'completed') {
+      return '<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">Paid</span>';
+    }
+    return escapeHtml(status || '—');
   }
 
   function renderHistory(data) {
@@ -108,13 +145,15 @@
     const body = document.getElementById('history-orders-body');
     if (!body) return;
     if (!orders.length) {
-      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No paid orders for this day.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">No orders for this day.</td></tr>';
       return;
     }
     body.innerHTML = orders
       .map((o) => `
         <tr class="border-b border-slate-100 hover:bg-slate-50">
+          <td class="px-4 py-2 font-mono text-xs">#${escapeHtml(o.id)}</td>
           <td class="px-4 py-2 font-medium">${escapeHtml(voucherLabel(o))}</td>
+          <td class="px-4 py-2">${statusBadge(o.status)}</td>
           <td class="px-4 py-2">${escapeHtml(formatTime(o.created_at))}</td>
           <td class="px-4 py-2">${escapeHtml(o.cashier_name || '—')}</td>
           <td class="px-4 py-2 text-right text-xs">${escapeHtml(discountSummary(o))}</td>
@@ -170,9 +209,12 @@
     if (title) title.textContent = voucherLabel(order);
     const typeLabel = String(order.order_type || '').toLowerCase() === 'takeaway' ? 'Takeaway' : 'Dine-in';
     const meta = [
+      `<p><span class="text-slate-500">Order #:</span> ${escapeHtml(order.id)}</p>`,
+      `<p><span class="text-slate-500">Status:</span> ${statusBadge(order.status)}</p>`,
       `<p><span class="text-slate-500">Time:</span> ${escapeHtml(formatTime(order.created_at))}</p>`,
       `<p><span class="text-slate-500">Type:</span> ${escapeHtml(typeLabel)}</p>`,
       order.customer_name ? `<p><span class="text-slate-500">Customer:</span> ${escapeHtml(order.customer_name)}</p>` : '',
+      order.table_id != null ? `<p><span class="text-slate-500">Table id:</span> ${escapeHtml(order.table_id)}</p>` : '',
       `<p><span class="text-slate-500">Cashier:</span> ${escapeHtml(order.cashier_name || '—')}</p>`,
       order.payment_method ? `<p><span class="text-slate-500">Payment:</span> ${escapeHtml(paymentLabel(order))}</p>` : '',
       Number(order.order_discount_amount) > 0
@@ -205,6 +247,12 @@
             const note = item.note
               ? `<p class="mt-1 text-xs text-amber-700">Note: ${escapeHtml(item.note)}</p>`
               : '';
+            const cancelledMeta =
+              String(item.item_status || '').toLowerCase() === 'cancelled'
+                ? `<p class="mt-1 text-xs text-rose-700">Cancelled by: ${escapeHtml(item.cancelled_by_name || 'Unknown')}${
+                    item.cancelled_at ? ` · ${escapeHtml(formatTime(item.cancelled_at))}` : ''
+                  }</p>`
+                : '';
             return `
               <div class="border border-slate-200 rounded-md p-3">
                 <div class="flex justify-between gap-2">
@@ -216,6 +264,7 @@
                 </div>
                 ${modsHtml}
                 ${note}
+                ${cancelledMeta}
               </div>`;
           })
           .join('')

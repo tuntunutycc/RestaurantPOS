@@ -30,11 +30,17 @@ ADMIN_PANEL_ROLES = [ROLE_ROOT, ROLE_ADMIN]
 # Menu item availability toggle (sold out / in stock) — floor + admin
 MENU_AVAILABILITY_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
 
+# Adjust remaining stock_qty (track_stock must already be on; toggle stays admin-only)
+MENU_STOCK_QTY_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
+
 # POS order read/write (not checkout)
 POS_ORDER_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER, ROLE_WAITER]
 
 # Checkout / payment
 CHECKOUT_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
+
+# Cancel submitted order lines / whole unpaid orders (waiter cannot)
+ORDER_CANCEL_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
 
 # Daily paid-order history list + Excel export (admin floor + cashier)
 ORDER_HISTORY_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]

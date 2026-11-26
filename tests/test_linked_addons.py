@@ -559,7 +559,7 @@ def test_open_order_keeps_old_addon_price_and_cancel_removes_what_was_sold(clien
     assert details["total_amount"] == 2700.0
     item_id = details["items"][0]["id"]
     cancel = client.put(
-        f"/api/orders/{order_id}/items/{item_id}/status", headers=auth_headers("waiter"), json={"status": "cancelled"}
+        f"/api/orders/{order_id}/items/{item_id}/status", headers=auth_headers("cashier"), json={"status": "cancelled"}
     )
     assert cancel.status_code == 200, cancel.text
     db_session.expire_all()

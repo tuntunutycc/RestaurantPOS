@@ -341,10 +341,22 @@ class OrderItem(Base):
     # Who created this specific batch (ticket) in the dining session.
     # We store it per OrderItem row so Kitchen can show waiter per batch.
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    # Who cancelled this line after submit (admin/cashier); null if never cancelled / pre-feature.
+    cancelled_by_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    cancelled_at = Column(DateTime, nullable=True)
 
     order = relationship("Order", back_populates="order_items")
     menu_item = relationship("MenuItem", back_populates="order_items")
-    created_by = relationship("User", back_populates="created_order_items")
+    created_by = relationship(
+        "User",
+        foreign_keys=[created_by_id],
+        back_populates="created_order_items",
+    )
+    cancelled_by = relationship(
+        "User",
+        foreign_keys=[cancelled_by_id],
+        back_populates="cancelled_order_items",
+    )
 
 
 class User(Base):
@@ -361,7 +373,16 @@ class User(Base):
     pin_code = Column(String(4), unique=True, nullable=True, index=True)
     is_deleted = Column(Boolean, nullable=False, default=False, index=True)
     deleted_at = Column(DateTime, nullable=True)
-    created_order_items = relationship("OrderItem", back_populates="created_by")
+    created_order_items = relationship(
+        "OrderItem",
+        foreign_keys="OrderItem.created_by_id",
+        back_populates="created_by",
+    )
+    cancelled_order_items = relationship(
+        "OrderItem",
+        foreign_keys="OrderItem.cancelled_by_id",
+        back_populates="cancelled_by",
+    )
     created_orders = relationship(
         "Order",
         foreign_keys="Order.created_by_id",

@@ -2340,6 +2340,31 @@ function handleRemoteOrderClosed(data) {
   }
 }
 
+async function cancelCashierOrderItem(orderId, itemId) {
+  const res = await fetch(`${API_BASE}/api/orders/${orderId}/items/${itemId}/status`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...window.auth.getAuthHeaders() },
+    body: JSON.stringify({ status: 'cancelled' }),
+  });
+  if (window.auth && window.auth.checkUnauthorized(res)) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : 'Failed to cancel item';
+    throw new Error(detail);
+  }
+  if (window.toast) window.toast.success(t('cancelled', 'Cancelled'));
+  const status = String(data.status || '').toLowerCase();
+  if (status === 'cancelled') {
+    clearCheckoutSelection();
+    loadUnpaidOrders();
+    return data;
+  }
+  // Refresh bill from details payload (same shape as GET .../details).
+  selectOrder(data, cashierCheckoutSource);
+  loadUnpaidOrders();
+  return data;
+}
+
 function selectOrder(order, source = null) {
   if (!order) return;
   selectedOrderId = order.id;
@@ -2379,7 +2404,7 @@ function selectOrder(order, source = null) {
   const itemsRows = sortedBatches
     .map((batch, batchIdx) => {
       const header = sortedBatches.length > 1
-        ? `<tr class="border-t border-dashed border-slate-300"><td colspan="3" class="pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHtml(t('batch', 'Batch'))} #${batch}</td></tr>`
+        ? `<tr class="border-t border-dashed border-slate-300"><td colspan="4" class="pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHtml(t('batch', 'Batch'))} #${batch}</td></tr>`
         : (batchIdx === 0 ? '' : '');
       const rows = batchGroups.get(batch).map((i) => {
         const mods = Array.isArray(i.selected_modifiers) ? i.selected_modifiers : [];
@@ -2402,7 +2427,19 @@ function selectOrder(order, source = null) {
         const unitTax = Number(i.unit_tax_at_sale ?? 0) || 0;
         const lineSub = Number(i.subtotal) || 0;
         const preTax = Math.max(lineSub - unitTax * qty, 0);
-        return `<tr><td class="py-1">${escapeHtml(i.menu_item_name)}${takeawayBadge}${modsHtml}${noteHtml}</td><td class="py-1 text-right align-top">${i.quantity}</td><td class="py-1 text-right align-top">${formatMoney(preTax)}</td></tr>`;
+        const itemId = Number(i.id) || 0;
+        const cancelCell = itemId
+          ? `<button type="button" data-cashier-cancel-item-id="${itemId}"
+              class="text-[11px] px-2 py-0.5 rounded border border-rose-400 text-rose-700 hover:bg-rose-50 whitespace-nowrap">
+              ${escapeHtml(t('cancel_item', 'Cancel Item'))}
+            </button>`
+          : '';
+        return `<tr>
+          <td class="py-1">${escapeHtml(i.menu_item_name)}${takeawayBadge}${modsHtml}${noteHtml}</td>
+          <td class="py-1 text-right align-top">${i.quantity}</td>
+          <td class="py-1 text-right align-top">${formatMoney(preTax)}</td>
+          <td class="py-1 text-right align-top">${cancelCell}</td>
+        </tr>`;
       }).join('');
       return `${header}${rows}`;
     })
@@ -2411,10 +2448,37 @@ function selectOrder(order, source = null) {
   if (receiptContent) {
     receiptContent.innerHTML = `
     <table class="w-full text-sm text-slate-700">
-      <thead><tr class="border-b border-slate-200"><th class="text-left py-1">${escapeHtml(t('item', 'Item'))}</th><th class="text-right py-1">${escapeHtml(t('qty', 'Qty'))}</th><th class="text-right py-1">${escapeHtml(t('subtotal', 'Subtotal'))}</th></tr></thead>
+      <thead><tr class="border-b border-slate-200">
+        <th class="text-left py-1">${escapeHtml(t('item', 'Item'))}</th>
+        <th class="text-right py-1">${escapeHtml(t('qty', 'Qty'))}</th>
+        <th class="text-right py-1">${escapeHtml(t('subtotal', 'Subtotal'))}</th>
+        <th class="text-right py-1 w-24"></th>
+      </tr></thead>
       <tbody>${itemsRows}</tbody>
     </table>
   `;
+    receiptContent.querySelectorAll('[data-cashier-cancel-item-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const itemId = Number(btn.getAttribute('data-cashier-cancel-item-id'));
+        if (!selectedOrderId || !itemId) return;
+        const ok = await dialogConfirm(
+          t(
+            'cancel_item_confirm',
+            'Cancel this item from the bill? Tell the kitchen if a slip was already printed.'
+          ),
+          t('cancel_item', 'Cancel Item')
+        );
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          await cancelCashierOrderItem(selectedOrderId, itemId);
+        } catch (err) {
+          console.error(err);
+          await dialogAlert(err.message || t('load_failed', 'Load Failed'), 'error', t('cancel_item', 'Cancel Item'));
+          btn.disabled = false;
+        }
+      });
+    });
   }
   const servedByEl = document.getElementById('receipt-served-by');
   if (servedByEl) servedByEl.textContent = orderServedByLabel(order);
@@ -3663,6 +3727,32 @@ async function setMenuItemAvailability(itemId, isAvailable) {
   return data;
 }
 
+async function setMenuItemStockQty(itemId, stockQty) {
+  const qty = Math.max(0, Math.floor(Number(stockQty)));
+  if (!Number.isFinite(qty) || qty < 0) {
+    throw new Error('Stock quantity must be 0 or more');
+  }
+  const res = await fetch(`${API_BASE}/api/menu-items/${itemId}/stock`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...window.auth.getAuthHeaders() },
+    body: JSON.stringify({ stock_qty: qty }),
+  });
+  if (window.auth && window.auth.checkUnauthorized(res)) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : (data.detail && JSON.stringify(data.detail)) || 'Failed to update stock';
+    throw new Error(detail);
+  }
+  if (window.toast) {
+    window.toast.success(
+      data.stock_qty === 0
+        ? 'Stock set to 0 (item marked sold out).'
+        : `Stock left updated to ${data.stock_qty}.`
+    );
+  }
+  return data;
+}
+
 async function toggleMenuItemAvailability(itemId) {
   const item = (menuItemsCache || []).find((m) => Number(m.id) === Number(itemId));
   const nextAvailable = item ? item.is_available === false : true;
@@ -4096,9 +4186,16 @@ function renderMenuItems(items) {
       const parcel = m.takeaway_price != null && m.takeaway_price !== ''
         ? formatMoney(Number(m.takeaway_price))
         : '—';
-      const stockLabel = m.track_stock
-        ? String(Math.max(0, Math.floor(Number(m.stock_qty) || 0)))
-        : '—';
+      const stockCell = m.track_stock
+        ? `<div class="inline-flex items-center gap-1 justify-end" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">
+            <input type="number" min="0" step="1" inputmode="numeric"
+              data-stock-qty-input="${m.id}"
+              value="${Math.max(0, Math.floor(Number(m.stock_qty) || 0))}"
+              class="w-16 px-1.5 py-1 border border-slate-300 rounded text-right text-xs" />
+            <button type="button" data-save-stock-qty-id="${m.id}"
+              class="text-xs px-2 py-1 rounded bg-slate-700 text-white hover:bg-slate-800">Save</button>
+          </div>`
+        : '<span class="text-slate-400">—</span>';
       const adminActions = `
             <button type="button" data-toggle-promoted-id="${m.id}"
               class="text-xs text-white px-2 py-1 rounded ${promoBtnClass}">${promoBtnLabel}</button>
@@ -4128,7 +4225,7 @@ function renderMenuItems(items) {
           <td class="py-2 pr-3 text-right whitespace-nowrap">${menuItemTaxLabel(m)}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap font-semibold">${formatMoney(menuItemPriceWithTax(m))}</td>
           <td class="py-2 pr-3">${badge}</td>
-          <td class="py-2 pr-3 text-right whitespace-nowrap" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">${escapeHtml(stockLabel)}</td>
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${stockCell}</td>
           <td class="py-2 text-right"><div class="flex flex-wrap gap-1 justify-end">${isAdminPanel ? adminActions : cashierToggle}</div></td>
         </tr>
       `;
@@ -4217,6 +4314,27 @@ function renderMenuItems(items) {
       });
     });
   }
+
+  el.querySelectorAll('[data-save-stock-qty-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const itemId = Number(btn.getAttribute('data-save-stock-qty-id'));
+      if (!itemId) return;
+      const input = el.querySelector(`[data-stock-qty-input="${itemId}"]`);
+      if (!input) return;
+      const qty = Number(input.value);
+      btn.disabled = true;
+      input.disabled = true;
+      try {
+        await setMenuItemStockQty(itemId, qty);
+        await loadMenuData();
+      } catch (err) {
+        console.error(err);
+        await dialogAlert(err.message || 'Failed to update stock', 'error', 'Stock Left');
+        btn.disabled = false;
+        input.disabled = false;
+      }
+    });
+  });
 }
 
 function escapeAttr(text) {

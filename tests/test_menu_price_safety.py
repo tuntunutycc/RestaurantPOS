@@ -137,7 +137,7 @@ def test_cancelling_a_line_after_a_price_change_uses_the_price_it_was_sold_at(
 
     res = client.put(
         f"/api/orders/{order_id}/items/{lines[0]['id']}/status",
-        headers=auth_headers("waiter"), json={"status": "cancelled"},
+        headers=auth_headers("cashier"), json={"status": "cancelled"},
     )
     assert res.status_code == 200, res.text
     assert res.json()["total_amount"] == 5000.0  # 8500 - 3500 (its own price, not 5000)

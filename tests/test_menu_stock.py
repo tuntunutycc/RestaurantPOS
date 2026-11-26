@@ -230,7 +230,7 @@ def test_cancelled_line_not_decremented_at_checkout(
     keep_qty = int(lines[1]["quantity"])
     cancel = client.put(
         f"/api/orders/{order_id}/items/{cancel_id}/status",
-        headers=auth_headers("waiter"),
+        headers=auth_headers("cashier"),
         json={"status": "cancelled"},
     )
     assert cancel.status_code == 200, cancel.text

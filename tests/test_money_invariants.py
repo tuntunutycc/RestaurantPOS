@@ -163,7 +163,7 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
 
     cancel = client.put(
         f"/api/orders/{order_id}/items/{item_id}/status",
-        headers=headers_waiter,
+        headers=headers_cashier,
         json={"status": "cancelled"},
     )
     assert cancel.status_code == 200, cancel.text

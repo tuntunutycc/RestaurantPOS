@@ -1,7 +1,7 @@
 # Requirements: Order Cancellation (Item-Level)
 
 ## Purpose
-Staff cancel **individual unserved or mistaken line items** on active orders. This is the primary cancellation UX for both **dine-in** and **walk-in takeaway** orders.
+**Admin / cashier / root** cancel individual mistaken line items on active (unpaid) orders. Waiters cannot cancel after submit (fraud control: prevents pocketing cash by cancelling billed food).
 
 Whole-order cancellation is achieved by cancelling every line item (or when the last active line is cancelled, the server finalizes `order.status = cancelled`).
 
@@ -9,38 +9,38 @@ Whole-order cancellation is achieved by cancelling every line item (or when the 
 
 | Method | Path | Roles | Behavior |
 |--------|------|-------|----------|
-| `PUT` | `/api/orders/{order_id}/items/{item_id}/status` | `POS_ORDER_ROLES` | Set `item_status` (`pending`, `cooking`, `served`, `cancelled`) |
+| `PUT` | `/api/orders/{order_id}/items/{item_id}/status` | `POS_ORDER_ROLES` for `pending`/`cooking`/`served`; **`ORDER_CANCEL_ROLES`** (`root`/`admin`/`cashier`) required when status is `cancelled` | Set `item_status` |
 
 ### Server behavior on `cancelled`
-1. Set line `item_status = cancelled`
-2. Recalculate `order.total_amount` (excludes cancelled lines) unless order is `paid`
-3. **Auto-clear:** If **zero non-cancelled items remain** → set `order.status = cancelled`
-4. If `table_id` is set → set table `status = available` (dine-in)
-5. If `table_id` is **null** (takeaway) → order drops from `GET /api/orders/active-takeaways`
-6. WebSocket: `order_cancelled`, `order_updated`, `table_grid_updated` / `table_status_changed` (dine-in), `takeaways_updated` (takeaway)
+1. Reject with `403` if the caller is not admin/cashier/root
+2. Set line `item_status = cancelled`
+3. Recalculate `order.total_amount` (excludes cancelled lines) unless order is `paid`
+4. **Auto-clear:** If **zero non-cancelled items remain** → set `order.status = cancelled`
+5. If `table_id` is set → set table `status = available` (dine-in)
+6. If `table_id` is **null** (takeaway) → order drops from `GET /api/orders/active-takeaways`
+7. WebSocket: `order_cancelled`, `order_updated`, `table_grid_updated` / `table_status_changed` (dine-in), `takeaways_updated` (takeaway)
 
 ## FR-C4: Auto-clear when last active item is cancelled
-When the waiter cancels items one-by-one and the **last active line** is cancelled:
+When admin/cashier cancels items one-by-one and the **last active line** is cancelled:
 - Root order transitions to `status = cancelled`
 - **Dine-in:** linked table becomes `available`; table grid refreshes
 - **Takeaway:** order is removed from active takeaway lists immediately (API + WebSocket)
-- Waiter active-order modal / cart bound to that order closes without page refresh
 
-## FR-C1: Dine-in parity
-Occupied table → **active-order modal** → per-item **Cancel Item** for non-cancelled lines.
+## FR-C1: Cashier / admin UX
+Cashier billing pane (and admin on Counter) → selected order lines → **Cancel Item** per active line.
 
-## FR-C2: Walk-in takeaway parity
-Active takeaway card → **active-order modal** (same component as dine-in) → per-item **Cancel Item** with identical confirmation and API call.
+## FR-C2: Waiter UX
+Waiter **must not** see Cancel Item on submitted order details. Cart edits before **Submit** remain allowed.
 
-## FR-C3: No whole-order cancel button (UI)
-Waiter and Cashier UIs do **not** expose a separate "Cancel Entire Order" control. Staff use item-level cancel only.
+## FR-C3: No whole-order cancel button (primary UI)
+Staff use item-level cancel. Optional `POST /api/orders/{id}/cancel` stays for API/tests, roles = `ORDER_CANCEL_ROLES` only.
 
-## Optional API (not primary UX)
-
-| Method | Path | Note |
-|--------|------|------|
-| `POST` | `/api/orders/{order_id}/cancel` | Bulk-cancel all lines; retained for API/tests, not surfaced in waiter/cashier UI |
+## Cancel audit + history (admin)
+- On cancel, set `order_items.cancelled_by_id` + `cancelled_at` (startup ALTER; NULL for older rows → show Unknown)
+- `GET /api/orders/daily-history?status=cancelled|all` — **root/admin only**; default `paid` unchanged for cashier
+- Order History UI: Status filter (admin); detail shows cancelled-by per line
+- Excel export includes Status + Cancelled By
 
 ## Related
-- `specs/feature-walk-in-takeaway/` — FR-W6, FR-W7 takeaway item cancel
-- `PUT /api/orders/{order_id}/status` with `cancelled` (legacy)
+- `specs/feature-walk-in-takeaway/` — takeaway item cancel (cashier/admin)
+- `PUT /api/orders/{order_id}/status` with `cancelled` (legacy; cancel role required)
