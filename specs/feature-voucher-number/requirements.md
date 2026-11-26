@@ -31,9 +31,13 @@ The owner wants the voucher (receipt) number to **restart at 1 every day** and t
 - Requests do not accept a voucher number; the server alone decides it.
 
 ## FR-V4: Printed and shown
-- **Cashier receipt:** first line `Voucher: 20261119-0001`. When the order has no voucher (old queued receipt), the old `Order: #<id>` line is printed.
+- **Cashier receipt:** when a voucher exists, print **both** lines so kitchen paper and invoice reconcile:
+  - `Voucher: 20261119-0001`
+  - `Order: #<id>` (same `orders.id` as kitchen slips)
+  When the order has no voucher (old queued receipt), print only `Order: #<id>`.
+- **Cashier checkout UI:** show `Order #<id>` in the checkout header (alongside table/takeaway label). **Batch #** on the item list is kitchen submit batching only — not the order id.
 - **Kitchen slips:** unchanged (`Order: #<id>`); they are printed before payment, when no voucher exists yet.
-- **Order History** (list, detail window, `.xlsx` export): shows the voucher; falls back to `#<id>` for orders without one. The export gets a `Voucher No` column after `Order ID`.
+- **Order History** (list, detail window, `.xlsx` export): shows Order # and voucher separately; falls back to `#<id>` in the voucher column when none. Client-side **Order # / voucher search** filters the loaded day list. The export gets a `Voucher No` column after `Order ID`.
 - The Print Jobs page and waiter screens keep `#<id>`.
 
 ## Known limits (stated so nobody is surprised)
@@ -42,4 +46,5 @@ The owner wants the voucher (receipt) number to **restart at 1 every day** and t
 - Voucher numbers are not guaranteed gap-free if a database row is deleted by hand.
 
 ## Out of scope
-- Renumbering old orders; a configurable time zone; a voucher search box; per-printer or per-cashier sequences.
+- Renumbering old orders; a configurable time zone; server-side cross-day Order # lookup API; per-printer or per-cashier sequences.
+- Assigning `voucher_no` at kitchen submit (still checkout-only so cancelled unpaid orders leave no voucher gaps).

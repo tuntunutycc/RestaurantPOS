@@ -5,6 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Daily Order History – POS</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Keep Order # visible while scrolling wide history columns */
+    #history-orders-table th.history-col-order,
+    #history-orders-table td.history-col-order {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background-color: #fff;
+      box-shadow: 1px 0 0 rgb(226 232 240);
+    }
+    #history-orders-table thead th.history-col-order {
+      z-index: 3;
+      background-color: rgb(248 250 252);
+    }
+  </style>
 </head>
 <body class="bg-slate-50 min-h-screen p-4 md:p-6">
   <div class="max-w-5xl mx-auto">
@@ -39,6 +54,12 @@
             <option value="any">Any discount</option>
           </select>
         </div>
+        <div>
+          <label for="history-order-search" class="block text-xs font-medium text-slate-600 mb-1">Find Order # / voucher</label>
+          <input type="search" id="history-order-search" placeholder="e.g. 42 or 20261126-0001"
+            class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white min-w-[11rem]"
+            autocomplete="off" />
+        </div>
         <button type="button" id="btn-load-history"
           class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">
           Load
@@ -56,10 +77,10 @@
         <span>Grand total: <strong id="history-grand-total" class="text-slate-800">0</strong></span>
       </div>
       <div class="overflow-x-auto">
-        <table class="w-full text-sm text-slate-700">
+        <table id="history-orders-table" class="w-full text-sm text-slate-700">
           <thead class="bg-slate-50 border-b border-slate-200">
             <tr>
-              <th class="text-left px-4 py-2 font-semibold">Order #</th>
+              <th class="history-col-order text-left px-4 py-2 font-semibold">Order #</th>
               <th class="text-left px-4 py-2 font-semibold">Voucher</th>
               <th class="text-left px-4 py-2 font-semibold">Status</th>
               <th class="text-left px-4 py-2 font-semibold">Time</th>

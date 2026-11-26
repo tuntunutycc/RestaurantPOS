@@ -69,9 +69,10 @@ def test_cancel_stamps_actor_and_admin_can_list(
     )
     assert admin_list.status_code == 200, admin_list.text
     body = admin_list.json()
-    assert body["order_count"] == 1
-    row = body["orders"][0]
-    assert row["id"] == order_id
+    # Shared in-memory DB may hold other cancelled rows; assert this order is present.
+    rows = [o for o in body["orders"] if o["id"] == order_id]
+    assert len(rows) == 1, body
+    row = rows[0]
     assert row["status"] == "cancelled"
     assert row["items"][0]["cancelled_by_name"] == seed_users["cashier"].username
 
@@ -122,5 +123,9 @@ def test_paid_history_default_unchanged(client, db_session, auth_headers):
         headers=auth_headers("cashier"),
     )
     assert res.status_code == 200, res.text
-    assert res.json()["order_count"] == 1
-    assert res.json()["orders"][0]["status"] == "paid"
+    body = res.json()
+    rows = [o for o in body["orders"] if o["id"] == order.id]
+    assert len(rows) == 1, body
+    assert rows[0]["status"] == "paid"
+    # Default status=paid must not surface cancelled-only orders from other tests.
+    assert all(str(o.get("status") or "").lower() in ("paid", "completed") for o in body["orders"])

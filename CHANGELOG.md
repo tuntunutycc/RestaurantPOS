@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-11-26 — Menu Items table: sticky Name / Actions on horizontal scroll
+
+### Summary
+Wide Menu Items columns (prices, stock, actions) forced horizontal scroll; the Name column scrolled away so staff could not see which row they were editing. Name stays pinned on the left and Actions on the right while scrolling. Order History Order # column is sticky the same way.
+
+### Changed
+- `static/counter.html` / `static/counter.js` — sticky Name + Actions columns
+- `static/order-history.html` / `static/order-history.js` — sticky Order #
+- `tests/test_cancelled_order_history.py` — assert by order id (shared test DB isolation)
+
+## 2026-11-26 — Kitchen Order # on invoice + history find
+
+### Summary
+Paid receipts now print **both** daily `Voucher:` and kitchen-matching `Order: #<id>` so paper slips reconcile. Cashier checkout header shows `Order #`. Order History has a **Find Order # / voucher** box for the loaded day. Checkout **Batch #** remains kitchen submit grouping only (not the order id).
+
+### Changed
+- `services/printing/receipt.py` — voucher receipts include `Order: #id`
+- Cashier checkout header; Order History search; `docs/user-roles.md`
+
+### Spec / tests
+- `specs/feature-voucher-number/`, `specs/feature-daily-order-history/`
+- `tests/test_voucher_number.py`, `tests/test_receipt_settings.py`
+
 ## 2026-11-26 — Cancelled order history (admin) + cancel actor stamp
 
 ### Summary

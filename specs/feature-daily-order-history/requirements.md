@@ -39,8 +39,9 @@ Excel columns (one row per active order line):
 
 ## UI
 - Date picker + Load
-- Table: Order ID, Time, Total Amount, View Details
-- Modal: line items, modifiers, takeaway badge, line subtotals
+- Table: Order #, Voucher, Time, Total Amount, View Details
+- **Search box:** filter the loaded day list by Order # and/or voucher text (client-side; same day as the date picker). Used to match kitchen slip `Order: #<id>` to the paid invoice.
+- Modal: Order #, voucher, line items, modifiers, takeaway badge, line subtotals
 - Export to Excel button (uses export endpoint with Bearer token)
 
 ## Related

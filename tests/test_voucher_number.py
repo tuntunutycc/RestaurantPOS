@@ -295,13 +295,15 @@ def test_status_update_answer_carries_the_voucher(client, db_session, auth_heade
     assert res.json()["voucher_no"] is None  # not paid yet
 
 
-def test_receipt_prints_the_voucher_instead_of_the_order_id():
+def test_receipt_prints_voucher_and_order_id_for_reconciliation():
+    """Kitchen slip Order # must also appear on the paid invoice."""
     text = build_receipt_text(
         order_id=77, voucher_no="20261119-0001", served_by="Waiter", location_label="T1",
         items=[], subtotal=0.0, discount_amount=0.0, tax_amount=0.0, grand_total=0.0, payment_method="cash",
     )
     assert "Voucher: 20261119-0001" in text
-    assert "Order: #" not in text
+    assert "Order: #77" in text
+    assert text.index("Voucher:") < text.index("Order: #77")
 
 
 @pytest.mark.parametrize("missing", [None, "", "  "])

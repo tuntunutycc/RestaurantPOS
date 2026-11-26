@@ -2391,7 +2391,9 @@ function selectOrder(order, source = null) {
   if (container) container.classList.remove('hidden');
   const checkoutHeaderEl = document.getElementById('checkout-header');
   if (checkoutHeaderEl) {
-    checkoutHeaderEl.textContent = `${t('checkout', 'Checkout')} - ${cashierOrderDisplayLabel(order, cashierCheckoutSource)}`;
+    const place = cashierOrderDisplayLabel(order, cashierCheckoutSource);
+    const orderNo = order?.id != null ? ` · Order #${order.id}` : '';
+    checkoutHeaderEl.textContent = `${t('checkout', 'Checkout')} - ${place}${orderNo}`;
   }
   // Review #23/#30: group by batch with separators. #18: show pre-tax line amount.
   const batchGroups = new Map();
@@ -4215,9 +4217,12 @@ function renderMenuItems(items) {
                 ${available ? 'checked' : ''}
                 aria-label="${available ? 'Mark sold out' : 'Mark in stock'}" />
             </label>`;
+      const nameText = String(m.name || '');
       return `
         <tr class="border-b border-slate-100 align-middle" data-menu-category-id="${m.category_id}">
-          <td class="py-2 pr-3 font-medium">${escapeHtml(m.name)}${isAdminPanel ? promotedBadge : ''}</td>
+          <td class="menu-col-name py-2 pr-3 font-medium" title="${escapeAttr(nameText)}">
+            <div class="truncate">${escapeHtml(nameText)}${isAdminPanel ? promotedBadge : ''}</div>
+          </td>
           <td class="py-2 pr-3 whitespace-nowrap">${escapeHtml(menuItemCategoryName(m.category_id))}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap">${formatMoney(Number(m.price || 0))}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap">${parcel}</td>
@@ -4226,7 +4231,7 @@ function renderMenuItems(items) {
           <td class="py-2 pr-3 text-right whitespace-nowrap font-semibold">${formatMoney(menuItemPriceWithTax(m))}</td>
           <td class="py-2 pr-3">${badge}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap">${stockCell}</td>
-          <td class="py-2 text-right"><div class="flex flex-wrap gap-1 justify-end">${isAdminPanel ? adminActions : cashierToggle}</div></td>
+          <td class="menu-col-actions py-2 pl-3 text-right"><div class="flex flex-wrap gap-1 justify-end">${isAdminPanel ? adminActions : cashierToggle}</div></td>
         </tr>
       `;
     })

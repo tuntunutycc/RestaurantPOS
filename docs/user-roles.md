@@ -73,16 +73,16 @@ Bilingual guide to what each login role can do in the current Restaurant POS.
 
 - Open occupied tables / active takeaways and **checkout** (cash, KPay, MMQR, split)  
   စားပွဲ/ပါဆယ် ဖွင့်ပြီး **ငွေရှင်း**  
-- Issue cashier **receipt** (voucher `YYYYMMDD-NNNN`)  
-  ငွေရှင်း **ဘောက်ချာ** ထုတ်ခြင်း  
+- Issue cashier **receipt** (prints **voucher** `YYYYMMDD-NNNN` **and** `Order #<id>` — same id as kitchen)  
+  ငွေရှင်း **ဘောက်ချာ** ထုတ်ခြင်း (voucher + kitchen နဲ့ တူသော `Order #`)  
 - **Cancel Item** on the bill (submitted lines) before payment  
   ငွေမရှင်းခင် ဘောက်ချာပေါ်မှ **Cancel Item**  
 - Toggle menu item **Available / Sold out**  
   မီနူး **ရရှိ/ရောင်းပြတ်** ဖွင့်ပိတ်  
 - Set **stock qty** for items that already have tracking on  
   Tracking ဖွင့်ပြီးသား ပစ္စည်း၏ **ကျန် stock** သတ်မှတ်  
-- **Order History** for the day (paid vouchers) + Excel export  
-  **နေ့စဉ် ဘောက်ချာ** (paid) + Excel  
+- **Order History** for the day (paid vouchers) + Excel export; **Find Order # / voucher** search  
+  **နေ့စဉ် ဘောက်ချာ** (paid) + Excel + Order # / voucher **ရှာရန်**  
 - Discount filters on paid history (order / item / any)  
   Discount ပါသော voucher filter  
 - See today’s own checkout summary (dashboard limited view)  
@@ -199,10 +199,27 @@ Kitchen slip ထွက်ပြီးသားကို POS က စက္ကူ�
 - Raising qty again does **not** auto-enable (turn Available on manually)  
   Stock တိုးတင်ရုံနှင့် အလိုအလျောက် Available မဖြစ်  
 
-### Numbers on tickets · နံပါတ်များ
+### Numbers on tickets · နံပါတ်များ (စာရင်းကိုက်)
 
-- **Kitchen:** `Order: #<id>` (+ batch)  
-- **Receipt:** `Voucher: YYYYMMDD-NNNN` (given at checkout; Myanmar date)
+| Paper / screen · စက္ကူ/မျက်နှာပြင် | What you see · မြင်ရမည် | Notes · မှတ်ချက် |
+|-----------------------------------|-------------------------|------------------|
+| Kitchen slip | `Order: #<id>` | Internal order id; printed at Submit |
+| Kitchen / checkout item list | `Batch #1, #2…` | Submit rounds only — **not** the order id · kitchen တင်အုပ်စုသာ၊ Order # မဟုတ် |
+| Cashier checkout header | Table/customer **+** `Order #<id>` | Same id as kitchen |
+| Cashier receipt (invoice) | `Voucher: YYYYMMDD-NNNN` **and** `Order: #<id>` | Voucher at checkout (Myanmar date); Order # matches kitchen |
+| Order History | Order # column + voucher; **Find Order # / voucher** box | Pick the day → type kitchen Order # (e.g. `42`) → open details |
+
+**How to reconcile kitchen ↔ invoice · ကိုက်ကြည့်နည်း**
+
+1. Read `Order: #…` from the kitchen paper.  
+   Kitchen စက္ကူမှ `Order: #…` ယူပါ။  
+2. On the paid receipt, the same `Order: #…` appears under the voucher line.  
+   ငွေရှင်းဘောက်ချာတွင် voucher အောက်၌ **တူညီသော** `Order: #…` ပါသည်။  
+3. Or open **Order History** → choose the date → type that number in **Find Order # / voucher** → see voucher + payment.  
+   သို့မဟုတ် **Order History** → ရက်ရွေး → နံပါတ်ရိုက်ရှာ → voucher / ငွေပေးချေမှု ကြည့်ပါ။  
+
+Voucher is assigned only at checkout (unpaid/cancelled never get one). Kitchen cannot show the voucher at print time.  
+Voucher က ငွေရှင်းမှသာ ရသည် — kitchen ထွက်ချိန်တွင် voucher မရှိသေး။
 
 ---
 

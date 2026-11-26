@@ -66,8 +66,13 @@ def build_receipt_text(
         *texts.address_lines,
         *([texts.phone] if texts.phone else []),
         "=================================",
-        # Daily voucher number; orders without one (queued before the feature) keep the id.
-        f"Voucher: {voucher_no}" if (voucher_no or "").strip() else f"Order: #{order_id}",
+        # Voucher (daily) + Order # (same id as kitchen slips) for reconciliation.
+        # Orders without a voucher (queued before the feature) print Order # only.
+        *(
+            [f"Voucher: {(voucher_no or '').strip()}", f"Order: #{order_id}"]
+            if (voucher_no or "").strip()
+            else [f"Order: #{order_id}"]
+        ),
         f"Location: {location_label}",
         f"Served by: {(served_by or '').strip() or 'Unknown'}",
     ]

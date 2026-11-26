@@ -44,6 +44,33 @@
       border-bottom-color: rgb(37 99 235);
       box-shadow: 0 -2px 6px rgb(37 99 235 / 0.12);
     }
+    /* Menu Items table: keep Name / Actions visible while scrolling horizontally */
+    #menu-items-table th.menu-col-name,
+    #menu-items-table td.menu-col-name {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background-color: #fff;
+      box-shadow: 1px 0 0 rgb(226 232 240);
+      min-width: 9rem;
+      max-width: 14rem;
+    }
+    #menu-items-table thead th.menu-col-name {
+      z-index: 3;
+      background-color: #fff;
+    }
+    #menu-items-table th.menu-col-actions,
+    #menu-items-table td.menu-col-actions {
+      position: sticky;
+      right: 0;
+      z-index: 2;
+      background-color: #fff;
+      box-shadow: -1px 0 0 rgb(226 232 240);
+    }
+    #menu-items-table thead th.menu-col-actions {
+      z-index: 3;
+      background-color: #fff;
+    }
   </style>
 </head>
 <body class="bg-slate-50 min-h-screen p-4 md:p-6">
@@ -1086,7 +1113,7 @@
             <table id="menu-items-table" class="min-w-full text-sm text-left text-slate-700">
               <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th class="py-2 pr-3 font-semibold">Name</th>
+                  <th class="menu-col-name py-2 pr-3 font-semibold">Name</th>
                   <th class="py-2 pr-3 font-semibold">Category</th>
                   <th class="py-2 pr-3 font-semibold text-right">Price</th>
                   <th class="py-2 pr-3 font-semibold text-right">Parcel</th>
@@ -1095,7 +1122,7 @@
                   <th class="py-2 pr-3 font-semibold text-right">Price+Tax</th>
                   <th class="py-2 pr-3 font-semibold">Status</th>
                   <th class="py-2 pr-3 font-semibold text-right">Stock</th>
-                  <th class="py-2 font-semibold text-right">Actions</th>
+                  <th class="menu-col-actions py-2 pl-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody id="menu-items-list">

@@ -2,6 +2,10 @@
   const API_BASE = '';
   /** @type {Record<number, any>} */
   let ordersById = {};
+  /** @type {any[]} last successful load (before Order # / voucher search filter) */
+  let loadedOrders = [];
+  /** @type {{ order_count?: number, grand_total?: number } | null} */
+  let loadedSummary = null;
 
   (function guard() {
     if (!window.auth) return;
@@ -131,27 +135,62 @@
     return escapeHtml(status || '—');
   }
 
+  function searchQuery() {
+    return (document.getElementById('history-order-search')?.value || '').trim().toLowerCase();
+  }
+
+  /** Match kitchen Order # (exact) or daily voucher text (client-side, current day load). */
+  function orderMatchesSearch(order, q) {
+    if (!q) return true;
+    const idStr = String(order.id ?? '');
+    const voucher = String(order.voucher_no || '').toLowerCase();
+    const bare = q.replace(/^#/, '');
+    if (/^\d+$/.test(bare) && idStr === bare) return true;
+    if (voucher && (voucher === q || voucher.includes(q))) return true;
+    return false;
+  }
+
   function renderHistory(data) {
+    loadedOrders = Array.isArray(data?.orders) ? data.orders.slice() : [];
+    loadedSummary = {
+      order_count: data?.order_count ?? loadedOrders.length,
+      grand_total: data?.grand_total ?? 0,
+    };
     ordersById = {};
-    const orders = Array.isArray(data?.orders) ? data.orders : [];
-    orders.forEach((o) => {
+    loadedOrders.forEach((o) => {
       ordersById[Number(o.id)] = o;
     });
+    renderFilteredHistory();
+  }
+
+  function renderFilteredHistory() {
+    const q = searchQuery();
+    const orders = loadedOrders.filter((o) => orderMatchesSearch(o, q));
     const countEl = document.getElementById('history-order-count');
     const totalEl = document.getElementById('history-grand-total');
-    if (countEl) countEl.textContent = String(data.order_count ?? orders.length);
-    if (totalEl) totalEl.textContent = formatMoney(data.grand_total ?? 0);
+    if (q) {
+      if (countEl) countEl.textContent = `${orders.length} / ${loadedOrders.length}`;
+      const filteredTotal = orders.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+      if (totalEl) totalEl.textContent = formatMoney(filteredTotal);
+    } else {
+      if (countEl) countEl.textContent = String(loadedSummary?.order_count ?? loadedOrders.length);
+      if (totalEl) totalEl.textContent = formatMoney(loadedSummary?.grand_total ?? 0);
+    }
 
     const body = document.getElementById('history-orders-body');
     if (!body) return;
-    if (!orders.length) {
+    if (!loadedOrders.length) {
       body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">No orders for this day.</td></tr>';
+      return;
+    }
+    if (!orders.length) {
+      body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">No Order # / voucher match.</td></tr>';
       return;
     }
     body.innerHTML = orders
       .map((o) => `
         <tr class="border-b border-slate-100 hover:bg-slate-50">
-          <td class="px-4 py-2 font-mono text-xs">#${escapeHtml(o.id)}</td>
+          <td class="history-col-order px-4 py-2 font-mono text-xs">#${escapeHtml(o.id)}</td>
           <td class="px-4 py-2 font-medium">${escapeHtml(voucherLabel(o))}</td>
           <td class="px-4 py-2">${statusBadge(o.status)}</td>
           <td class="px-4 py-2">${escapeHtml(formatTime(o.created_at))}</td>
@@ -206,10 +245,13 @@
     const title = document.getElementById('history-detail-title');
     const body = document.getElementById('history-detail-body');
     if (!order || !modal || !body) return;
-    if (title) title.textContent = voucherLabel(order);
+    if (title) title.textContent = `Order #${order.id}${order.voucher_no ? ` · ${order.voucher_no}` : ''}`;
     const typeLabel = String(order.order_type || '').toLowerCase() === 'takeaway' ? 'Takeaway' : 'Dine-in';
     const meta = [
-      `<p><span class="text-slate-500">Order #:</span> ${escapeHtml(order.id)}</p>`,
+      `<p><span class="text-slate-500">Order #:</span> ${escapeHtml(order.id)} <span class="text-slate-400">(same as kitchen slip)</span></p>`,
+      order.voucher_no
+        ? `<p><span class="text-slate-500">Voucher:</span> ${escapeHtml(order.voucher_no)}</p>`
+        : '',
       `<p><span class="text-slate-500">Status:</span> ${statusBadge(order.status)}</p>`,
       `<p><span class="text-slate-500">Time:</span> ${escapeHtml(formatTime(order.created_at))}</p>`,
       `<p><span class="text-slate-500">Type:</span> ${escapeHtml(typeLabel)}</p>`,
@@ -318,6 +360,9 @@
   document.getElementById('btn-close-history-detail')?.addEventListener('click', closeDetail);
   document.getElementById('history-detail-modal')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeDetail();
+  });
+  document.getElementById('history-order-search')?.addEventListener('input', () => {
+    if (loadedOrders.length) renderFilteredHistory();
   });
 
   if (window.auth?.getToken?.()) loadHistory();
