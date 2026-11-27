@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-27 — Concurrency-safe checkout/submit + sold-out mains on API
+
+### Summary
+SQLite multi-station races: checkout/submit take `BEGIN IMMEDIATE` so double-settle and same-table appends serialize. Ordering a sold-out main item (`is_available=false`) is now refused with `400` (not UI-only). File-SQLite concurrency suite added (mocked printers).
+
+### Changed
+- `services/sqlite_lock.py`; `routers/orders.py` submit/create/checkout
+- `tests/test_concurrency_file_sqlite.py`
+
 ## 2026-11-27 — Reject second checkout on already-paid orders
 
 ### Summary

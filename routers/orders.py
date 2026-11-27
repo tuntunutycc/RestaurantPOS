@@ -621,6 +621,10 @@ async def create_order(
     if normalized_order_type not in ("dine_in", "takeaway"):
         raise HTTPException(status_code=400, detail="order_type must be 'dine_in' or 'takeaway'")
 
+    from services.sqlite_lock import begin_immediate
+
+    begin_immediate(db)
+
     table = None
     table_number = None
     existing = None
@@ -652,6 +656,11 @@ async def create_order(
             )
             if not menu_item:
                 raise HTTPException(status_code=404, detail=f"Menu item with id {line.menu_item_id} not found")
+            if not bool(getattr(menu_item, "is_available", True)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"'{menu_item.name}' is sold out.",
+                )
             if line.quantity < 1:
                 raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
             selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
@@ -731,6 +740,11 @@ async def create_order(
         )
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Menu item with id {line.menu_item_id} not found")
+        if not bool(getattr(menu_item, "is_available", True)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{menu_item.name}' is sold out.",
+            )
         if line.quantity < 1:
             raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
         selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
@@ -1432,6 +1446,11 @@ async def submit_order(
     if body.order_id is not None and normalized_order_type != "takeaway":
         raise HTTPException(status_code=400, detail="order_id is only valid for takeaway append")
 
+    # Serialize table-order appends / checkout-adjacent writes on SQLite.
+    from services.sqlite_lock import begin_immediate
+
+    begin_immediate(db)
+
     table = None
     table_number = None
     order = None
@@ -1484,6 +1503,11 @@ async def submit_order(
         )
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Menu item id {line.menu_item_id} not found")
+        if not bool(getattr(menu_item, "is_available", True)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{menu_item.name}' is sold out.",
+            )
         if line.quantity < 1:
             raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
         selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
@@ -1734,6 +1758,11 @@ async def checkout_order(
     - Optionally queue the receipt when issue_receipt=true (never rolls back payment;
       a failed print is recorded on its print job, see specs/feature-print-queue)
     """
+    # Serialize writers on SQLite so two cashiers cannot both pass the open-status
+    # check and double-settle (file-DB / multi-station Wi-Fi).
+    from services.sqlite_lock import begin_immediate
+
+    begin_immediate(db)
     order = (
         db.query(Order)
         .options(

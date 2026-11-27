@@ -51,6 +51,7 @@ Cashier must **not** change availability via `PUT /api/menu-items/{id}` (full up
 When `is_available` is `false`:
 - Waiter menu card: greyed out, Sold Out badge, add disabled.
 - WebSocket `menu_item_availability_toggled` updates in-memory menu cache.
+- **Server:** `POST /orders/submit` and `POST /orders/` refuse that main item with `400` (`… is sold out.`) so API clients cannot bypass the UI. Linked add-ons remain covered by FR-L4 in `feature-linked-addons`.
 
 ## Legacy endpoint
 `PUT /api/menu-items/{item_id}/toggle-availability` remains **admin-only** (boolean flip, no body). New clients should prefer `PATCH …/availability`.
