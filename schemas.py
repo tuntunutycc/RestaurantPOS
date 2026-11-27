@@ -827,6 +827,9 @@ class OrderStatusUpdateResponse(BaseModel):
 class OrderItemDetail(BaseModel):
     """Schema for an order line in detailed order response (menu item name + quantity + optional image)."""
 
+    # Line id (order_items.id) — needed for cashier Cancel Item on checkout.
+    # Optional for older/partial payloads; cashier UI loads /details when missing.
+    id: int | None = None
     menu_item_name: str
     quantity: int
     subtotal: float
@@ -977,6 +980,7 @@ class OrderResponseDetail(BaseModel):
                 waiter_name = None
             items = [
                 OrderItemDetail(
+                    id=getattr(oi, "id", None),
                     # Sold-as name first (specs/feature-snapshot-first-names).
                     menu_item_name=order_line_display_name(oi, deleted_item_label),
                     quantity=oi.quantity,

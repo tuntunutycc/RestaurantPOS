@@ -664,27 +664,28 @@ async def create_order(
             )
             note_value = (line.note or line.special_instructions or "").strip() or None
             existing_total = _round_money(existing_total + subtotal)
-            db.add(
-                OrderItem(
-                    order_id=existing.id,
-                    menu_item_id=line.menu_item_id,
-                    quantity=line.quantity,
-                    subtotal=subtotal,
-                    batch_status="pending",
-                    created_by_id=current_user.id,
-                    selected_modifiers=selected_modifiers,
-                    note=note_value,
-                    special_instructions=note_value,
-                    menu_item_name_at_sale=menu_item.name,
-                    unit_price_at_sale=base_price,
-                    unit_discount_at_sale=unit_discount,
-                    unit_tax_at_sale=unit_tax,
-                    category_name_at_sale=getattr(getattr(menu_item, "category", None), "name", None),
-                    is_takeaway=is_takeaway,
-                )
+            order_line = OrderItem(
+                order_id=existing.id,
+                menu_item_id=line.menu_item_id,
+                quantity=line.quantity,
+                subtotal=subtotal,
+                batch_status="pending",
+                created_by_id=current_user.id,
+                selected_modifiers=selected_modifiers,
+                note=note_value,
+                special_instructions=note_value,
+                menu_item_name_at_sale=menu_item.name,
+                unit_price_at_sale=base_price,
+                unit_discount_at_sale=unit_discount,
+                unit_tax_at_sale=unit_tax,
+                category_name_at_sale=getattr(getattr(menu_item, "category", None), "name", None),
+                is_takeaway=is_takeaway,
             )
+            db.add(order_line)
+            db.flush()
             added_items_detail.append(
                 OrderItemDetail(
+                    id=order_line.id,
                     menu_item_name=menu_item.name,
                     quantity=line.quantity,
                     subtotal=subtotal,
@@ -1550,9 +1551,11 @@ async def submit_order(
             is_takeaway=prepared["is_takeaway"],
         )
         db.add(order_line)
+        db.flush()
         print_job_lines.append(order_line)
         batch_items_detail.append(
             OrderItemDetail(
+                id=order_line.id,
                 menu_item_name=menu_item.name,
                 quantity=prepared["quantity"],
                 subtotal=prepared["subtotal"],

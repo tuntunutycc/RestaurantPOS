@@ -2110,6 +2110,20 @@ async function fetchActiveOrderByTable(tableId) {
   return res.json();
 }
 
+/** Checkout needs line ids for Cancel Item — always use /details. */
+async function fetchOrderDetailsForCheckout(orderId) {
+  const res = await fetch(`${API_BASE}/api/orders/${orderId}/details`, {
+    headers: { ...window.auth.getAuthHeaders() },
+  });
+  if (window.auth && window.auth.checkUnauthorized(res)) throw new Error('Unauthorized');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : 'Failed to load order details';
+    throw new Error(detail);
+  }
+  return data;
+}
+
 function cashierTableName(table) {
   if (window.tableDisplay?.displayTableName) {
     return window.tableDisplay.displayTableName(table);
@@ -2218,7 +2232,8 @@ function renderCashierTablesGrid() {
         return;
       }
       try {
-        const order = await fetchActiveOrderByTable(tableId);
+        const summary = await fetchActiveOrderByTable(tableId);
+        const order = await fetchOrderDetailsForCheckout(summary.id);
         selectOrder(order, { type: 'table', id: tableId, name: tableName });
       } catch (e) {
         await dialogAlert(e.message || `${t('no_active_order_for_table', 'No active order found for this table.')}`, 'error', t('load_failed', 'Load Failed'));
@@ -2267,10 +2282,16 @@ function renderTakeawayOrders(orders) {
   }).join('');
 
   container.querySelectorAll('[data-takeaway-order-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const orderId = Number(btn.getAttribute('data-takeaway-order-id'));
-      const order = takeawayOrders.find((o) => Number(o.id) === orderId);
-      if (order) selectOrder(order, { type: 'takeaway', id: orderId });
+      if (!orderId) return;
+      try {
+        const order = await fetchOrderDetailsForCheckout(orderId);
+        selectOrder(order, { type: 'takeaway', id: orderId });
+      } catch (e) {
+        console.error(e);
+        await dialogAlert(e.message || t('load_failed', 'Load Failed'), 'error', t('load_failed', 'Load Failed'));
+      }
     });
   });
 }
@@ -2454,7 +2475,7 @@ function selectOrder(order, source = null) {
         <th class="text-left py-1">${escapeHtml(t('item', 'Item'))}</th>
         <th class="text-right py-1">${escapeHtml(t('qty', 'Qty'))}</th>
         <th class="text-right py-1">${escapeHtml(t('subtotal', 'Subtotal'))}</th>
-        <th class="text-right py-1 w-24"></th>
+        <th class="text-right py-1 w-28">${escapeHtml(t('cancel_item', 'Cancel Item'))}</th>
       </tr></thead>
       <tbody>${itemsRows}</tbody>
     </table>

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-27 — Cashier Cancel Item visible on checkout
+
+### Summary
+Cashier could cancel via API but the **Cancel Item** button often did not appear: table/takeaway list payloads omitted line `id`, so the UI skipped the button. Checkout now loads `/details` (with line ids), list items include `id`, and the bill table shows a Cancel Item column.
+
+### Changed
+- `schemas.OrderItemDetail.id`; populated on order list / submit paths
+- `static/counter.js` — open checkout via `/api/orders/{id}/details`
+
 ## 2026-11-27 — Sold-out main item blocks linked submenu add-ons
 
 ### Summary
