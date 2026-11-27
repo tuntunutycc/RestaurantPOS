@@ -112,27 +112,45 @@ def test_cashier_can_submit_orders(client, db_session, auth_headers, seed_users)
 
 def test_cashier_summary_scoped_to_own_checkout(client, db_session, auth_headers, seed_users):
     """FR-C2: Cashier today summary includes only orders they checked out."""
-    cashier_a = seed_users["cashier"]
+    # Dedicated cashiers — seed cashier may already have checkouts from other tests
+    # in the shared in-memory DB for "today".
     waiter = seed_users["waiter"]
+    pin_a = f"{(int(uuid.uuid4().hex[:4], 16) % 9000) + 1000:04d}"
+    pin_b = f"{(int(uuid.uuid4().hex[:4], 16) % 9000) + 1000:04d}"
+    while pin_b == pin_a:
+        pin_b = f"{(int(uuid.uuid4().hex[:4], 16) % 9000) + 1000:04d}"
 
+    cashier_a = User(
+        username=f"cashier_a_{uuid.uuid4().hex[:6]}",
+        role="cashier",
+        password_hash="x",
+        pin_code=pin_a,
+    )
     cashier_b = User(
         username=f"cashier_b_{uuid.uuid4().hex[:6]}",
         role="cashier",
         password_hash="x",
-        pin_code=f"{int(uuid.uuid4().hex[:4], 16) % 10000:04d}",
+        pin_code=pin_b,
     )
-    db_session.add(cashier_b)
+    db_session.add_all([cashier_a, cashier_b])
     db_session.commit()
+    db_session.refresh(cashier_a)
     db_session.refresh(cashier_b)
 
     _seed_paid_order(db_session, cashier=cashier_a, waiter=waiter, total=15.0, subtotal=14.0)
     _seed_paid_order(db_session, cashier=cashier_b, waiter=waiter, total=25.0, subtotal=24.0)
 
-    res_a = client.get("/api/reports/summary/today", headers=auth_headers("cashier"))
+    login = client.post(
+        "/api/auth/login-pin",
+        json={"pin_code": pin_a, "device_id": "cashier-summary-scope"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    res_a = client.get("/api/reports/summary/today", headers=headers)
     assert res_a.status_code == 200, res_a.text
     sales_a = float(res_a.json()["total_sales"])
-    assert sales_a >= 15.0
-    assert sales_a < 40.0  # must not include cashier B's 25.0 order
+    assert sales_a == 15.0  # only cashier A's checkout; not B's 25.0
 
 
 def test_cashier_cannot_view_order_staff_breakdown(client, auth_headers, seed_users, db_session):

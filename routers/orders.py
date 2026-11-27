@@ -1087,19 +1087,29 @@ def _daily_history_line(oi: OrderItem) -> DailyOrderHistoryLine:
     )
 
 
-def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyOrderHistoryResponse:
+def _build_daily_history_response(
+    day_label: str,
+    orders: list[Order],
+    *,
+    list_status: str = "paid",
+) -> DailyOrderHistoryResponse:
     from services.order_history import (
+        cancelled_amount,
         cashier_display_name,
         history_lines_for_order,
         item_discount_total,
+        order_cancel_scope,
         order_discount_amount,
     )
 
+    normalized_list = (list_status or "paid").strip().lower() or "paid"
     payload: list[DailyOrderHistoryOrder] = []
     grand = 0.0
     for order in orders:
         total = float(getattr(order, "total_amount", 0.0) or 0.0)
-        grand += total
+        void_total = cancelled_amount(order)
+        # Cancelled list grand total = money voided; paid/all = charged totals.
+        grand += void_total if normalized_list == "cancelled" else total
         dtype = (getattr(order, "discount_type", None) or "").strip().lower() or None
         dval = float(getattr(order, "discount_value", 0.0) or 0.0)
         payload.append(
@@ -1107,8 +1117,10 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
                 id=int(order.id),
                 voucher_no=order.voucher_no,
                 status=str(getattr(order, "status", "") or ""),
+                cancel_scope=order_cancel_scope(order),
                 created_at=order.created_at,
                 total_amount=total,
+                cancelled_amount=void_total,
                 order_type=getattr(order, "order_type", "dine_in") or "dine_in",
                 customer_name=getattr(order, "customer_name", None),
                 table_id=getattr(order, "table_id", None),
@@ -1122,7 +1134,10 @@ def _build_daily_history_response(day_label: str, orders: list[Order]) -> DailyO
                 order_discount_value=dval if dtype in ("percentage", "amount") else 0.0,
                 order_discount_amount=order_discount_amount(order),
                 item_discount_total=item_discount_total(order),
-                items=[_daily_history_line(oi) for oi in history_lines_for_order(order)],
+                items=[
+                    _daily_history_line(oi)
+                    for oi in history_lines_for_order(order, list_status=normalized_list)  # type: ignore[arg-type]
+                ],
             )
         )
     return DailyOrderHistoryResponse(
@@ -1189,7 +1204,9 @@ def list_daily_order_history(
     orders = query_daily_orders(
         db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
     )
-    return _build_daily_history_response(day.isoformat(), orders)
+    return _build_daily_history_response(
+        day.isoformat(), orders, list_status=status_norm
+    )
 
 
 @router.get("/orders/daily-history/export")
@@ -1229,7 +1246,9 @@ def export_daily_order_history_excel(
     orders = query_daily_orders(
         db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
     )
-    content = build_daily_history_xlsx(orders, day)
+    content = build_daily_history_xlsx(
+        orders, day, list_status=status_norm  # type: ignore[arg-type]
+    )
     filename = f"order-history-{day.isoformat()}.xlsx"
     return Response(
         content=content,
@@ -1728,6 +1747,12 @@ async def checkout_order(
     )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    order_status = str(getattr(order, "status", "") or "").strip().lower()
+    if order_status == "paid":
+        raise HTTPException(status_code=400, detail="Order is already paid")
+    if order_status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cannot checkout a cancelled order")
 
     if body.issue_receipt and body.printer_id is not None:
         from models import Printer

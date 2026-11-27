@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-27 — Reject second checkout on already-paid orders
+
+### Summary
+Checkout no longer accepts a second payment on an order that is already `paid` (or `cancelled`). This prevents duplicate payment records / stock side-effects if the cashier retries checkout.
+
+### Changed
+- `routers/orders.py` — `400 Order is already paid` / `Cannot checkout a cancelled order`
+- `tests/test_checkout_cancellation.py::test_double_checkout_rejected`
+- `tests/test_money_invariants.py` — partial-cancel checkout case (all-lines-cancelled auto-voids the order, so that path is no longer a checkout scenario)
+
+## 2026-11-27 — Admin cancelled history includes partial voids
+
+### Summary
+Order History **Cancelled** filter now lists fully voided bills **and** paid vouchers that had some lines cancelled (e.g. 1 of 5 voided, 4 paid). UI shows **Partial cancel** badge, `cancelled_amount`, and the voided lines with who cancelled. Paid filter still shows charged lines only.
+
+### Changed
+- `services/order_history.py` — cancelled query + `cancel_scope` / `cancelled_amount`
+- Order History UI + Excel Cancel Scope column; specs / `docs/user-roles.md`
+- `tests/test_cancelled_order_history.py`
+
 ## 2026-11-27 — Cashier Cancel Item visible on checkout
 
 ### Summary

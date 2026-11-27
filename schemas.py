@@ -1330,8 +1330,12 @@ class DailyOrderHistoryOrder(BaseModel):
     # Daily voucher number (YYYYMMDD-NNNN); null for unpaid / cancelled / pre-feature.
     voucher_no: str | None = None
     status: str = "paid"
+    # full = whole bill voided; partial = paid bill with some voided lines; null = no voids.
+    cancel_scope: Literal["full", "partial"] | None = None
     created_at: datetime
     total_amount: float
+    # Sum of cancelled line subtotals (audit); 0 when nothing was voided.
+    cancelled_amount: float = 0.0
     order_type: str = "dine_in"
     customer_name: str | None = None
     table_id: int | None = None

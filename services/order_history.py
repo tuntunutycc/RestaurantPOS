@@ -47,9 +47,38 @@ def cancelled_lines(order: Order) -> list[OrderItem]:
     ]
 
 
-def history_lines_for_order(order: Order) -> list[OrderItem]:
-    """Paid view = active lines; cancelled order view = cancelled lines (audit)."""
+def order_cancel_scope(order: Order) -> str | None:
+    """``full`` = whole bill cancelled; ``partial`` = paid bill with some voided lines."""
     status = str(getattr(order, "status", "") or "").strip().lower()
+    voids = cancelled_lines(order)
+    if status == "cancelled":
+        return "full"
+    if status in _PAID_STATUSES and voids:
+        return "partial"
+    return None
+
+
+def cancelled_amount(order: Order) -> float:
+    return round(
+        sum(float(getattr(oi, "subtotal", 0.0) or 0.0) for oi in cancelled_lines(order)),
+        2,
+    )
+
+
+def history_lines_for_order(
+    order: Order, *, list_status: StatusFilter = "paid"
+) -> list[OrderItem]:
+    """Lines shown for a history list mode.
+
+    - ``paid``: non-cancelled lines (bill as charged)
+    - ``cancelled``: cancelled lines only (full void + partial void audit)
+    - ``all``: paid bills show active lines; fully cancelled bills show cancelled lines
+    """
+    normalized = (list_status or "paid").strip().lower() or "paid"
+    status = str(getattr(order, "status", "") or "").strip().lower()
+    if normalized == "cancelled":
+        lines = cancelled_lines(order)
+        return lines or (list(order.order_items or []) if status == "cancelled" else [])
     if status == "cancelled":
         lines = cancelled_lines(order)
         return lines or list(order.order_items or [])
@@ -110,8 +139,16 @@ def query_daily_orders(
 ) -> list[Order]:
     start, end = day_bounds(day)
     normalized_status = (status or "paid").strip().lower()
+    has_cancelled_line = exists().where(
+        OrderItem.order_id == Order.id,
+        OrderItem.item_status == "cancelled",
+    )
     if normalized_status == "cancelled":
-        status_filter = Order.status.in_(_CANCELLED_STATUSES)
+        # Full void (order.status=cancelled) OR paid voucher with at least one voided line.
+        status_filter = or_(
+            Order.status.in_(_CANCELLED_STATUSES),
+            and_(Order.status.in_(_PAID_STATUSES), has_cancelled_line),
+        )
     elif normalized_status == "all":
         status_filter = Order.status.in_(_PAID_STATUSES + _CANCELLED_STATUSES)
     else:
@@ -204,7 +241,12 @@ def line_item_detail_text(oi: OrderItem) -> str:
     return " | ".join(parts)
 
 
-def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
+def build_daily_history_xlsx(
+    orders: Iterable[Order],
+    day: date,
+    *,
+    list_status: StatusFilter = "paid",
+) -> bytes:
     try:
         from openpyxl import Workbook
     except ImportError as exc:  # pragma: no cover - env missing dependency
@@ -220,6 +262,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
             "Order ID",
             "Voucher No",
             "Status",
+            "Cancel Scope",
             "Time",
             "Cashier",
             "Order Discount",
@@ -242,13 +285,15 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
         order_disc = order_discount_amount(order)
         item_disc = item_discount_total(order)
         order_status = str(getattr(order, "status", "") or "")
-        lines = history_lines_for_order(order)
+        scope = order_cancel_scope(order) or ""
+        lines = history_lines_for_order(order, list_status=list_status)
         if not lines:
             ws.append(
                 [
                     int(order.id),
                     order.voucher_no or "",
                     order_status,
+                    scope,
                     time_label,
                     cashier,
                     order_disc,
@@ -266,6 +311,7 @@ def build_daily_history_xlsx(orders: Iterable[Order], day: date) -> bytes:
                     int(order.id),
                     order.voucher_no or "",
                     order_status,
+                    scope,
                     time_label,
                     cashier,
                     order_disc,

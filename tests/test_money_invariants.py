@@ -144,11 +144,29 @@ def test_paid_order_item_status_update_preserves_tax_inclusive_total(client, db_
 
 
 def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_headers):
+    """Cancel one of two lines; checkout charges only the remaining line.
+
+    Cancelling *all* lines auto-marks the order cancelled (no checkout). This
+    case keeps one active line so payment still proceeds with cancelled
+    subtotals excluded.
+    """
     table, item = _seed_decimal_menu_and_table(db_session)
     headers_waiter = auth_headers("waiter")
     headers_cashier = auth_headers("cashier")
 
-    submit = _submit_one_batch(client, headers_waiter, table.id, item.id, 3)  # 9.99
+    # Two lines: 3.33 + 3.33; cancel first → remaining 3.33
+    submit = client.post(
+        "/api/orders/submit",
+        headers=headers_waiter,
+        json={
+            "table_id": table.id,
+            "order_type": "dine_in",
+            "items": [
+                {"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []},
+                {"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []},
+            ],
+        },
+    )
     assert submit.status_code == 200, submit.text
     order_id = submit.json()["id"]
 
@@ -158,7 +176,7 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
     )
     assert details.status_code == 200, details.text
     items = details.json().get("items") or []
-    assert items, "Expected at least one order item"
+    assert len(items) >= 2, "Expected two order lines"
     item_id = items[0]["id"]
 
     cancel = client.put(
@@ -173,7 +191,7 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
         headers=headers_cashier,
         json={
             "payment_method": "cash",
-            "amount_tendered": 1.00,
+            "amount_tendered": 5.00,
             "discount_type": None,
             "discount_value": 0,
         },
@@ -181,8 +199,8 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
     assert checkout.status_code == 200, checkout.text
     body = checkout.json()
     assert body["tax_amount"] == 0.00
-    assert body["total_amount"] == 0.00
-    assert body["change_amount"] == 1.00
+    assert body["total_amount"] == 3.33
+    assert body["change_amount"] == 1.67
 
 
 def test_checkout_tax_on_net_amount_large_discount_clamps_to_zero(client, db_session, auth_headers):

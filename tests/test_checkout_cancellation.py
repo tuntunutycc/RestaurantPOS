@@ -225,3 +225,67 @@ def test_table_released_when_full_order_cancelled(client, db_session, auth_heade
     assert order.status == "cancelled"
     assert all(oi.item_status == "cancelled" for oi in order.order_items)
 
+
+def test_double_checkout_rejected(client, db_session, auth_headers):
+    """Paid orders must not accept a second checkout (voucher/stock/payment integrity)."""
+    suffix = uuid.uuid4().hex[:8]
+    cat = Category(name=f"DC-{suffix}", printer_route="food")
+    db_session.add(cat)
+    db_session.flush()
+    item = MenuItem(
+        name=f"DC-Item-{suffix}",
+        price=50.0,
+        category_id=cat.id,
+        is_available=True,
+        modifiers_config=[],
+    )
+    zone = Zone(name=f"DC-Z-{suffix}")
+    db_session.add_all([item, zone])
+    db_session.flush()
+    table = Table(name=f"DC-T-{suffix}", zone_id=zone.id, status="occupied")
+    db_session.add(table)
+    db_session.flush()
+    order = Order(
+        table_id=table.id,
+        table_number=table.id,
+        order_type="dine_in",
+        status="open",
+        total_amount=50.0,
+    )
+    db_session.add(order)
+    db_session.flush()
+    db_session.add(
+        OrderItem(
+            order_id=order.id,
+            menu_item_id=item.id,
+            quantity=1,
+            subtotal=50.0,
+            batch_number=1,
+            batch_status="pending",
+            item_status="pending",
+            selected_modifiers=[],
+        )
+    )
+    db_session.commit()
+
+    first = client.put(
+        f"/api/orders/{order.id}/checkout",
+        headers=auth_headers("cashier"),
+        json={"payment_method": "cash", "amount_tendered": 50.0, "issue_receipt": False},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "paid"
+    voucher = first.json().get("voucher_no")
+
+    second = client.put(
+        f"/api/orders/{order.id}/checkout",
+        headers=auth_headers("cashier"),
+        json={"payment_method": "cash", "amount_tendered": 50.0, "issue_receipt": False},
+    )
+    assert second.status_code == 400, second.text
+    assert "already paid" in second.text.lower()
+
+    db_session.refresh(order)
+    assert order.status == "paid"
+    assert order.voucher_no == voucher
+

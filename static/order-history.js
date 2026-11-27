@@ -124,15 +124,20 @@
     }
   }
 
-  function statusBadge(status) {
-    const s = String(status || '').toLowerCase();
-    if (s === 'cancelled') {
+  function statusBadge(orderOrStatus) {
+    const order = orderOrStatus && typeof orderOrStatus === 'object' ? orderOrStatus : null;
+    const s = String((order ? order.status : orderOrStatus) || '').toLowerCase();
+    const scope = String((order && order.cancel_scope) || '').toLowerCase();
+    if (scope === 'partial') {
+      return '<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Partial cancel</span>';
+    }
+    if (s === 'cancelled' || scope === 'full') {
       return '<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">Cancelled</span>';
     }
     if (s === 'paid' || s === 'completed') {
       return '<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">Paid</span>';
     }
-    return escapeHtml(status || '—');
+    return escapeHtml(s || '—');
   }
 
   function searchQuery() {
@@ -170,7 +175,11 @@
     const totalEl = document.getElementById('history-grand-total');
     if (q) {
       if (countEl) countEl.textContent = `${orders.length} / ${loadedOrders.length}`;
-      const filteredTotal = orders.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+      const useVoid = selectedStatusFilter() === 'cancelled';
+      const filteredTotal = orders.reduce((sum, o) => {
+        const amt = useVoid ? (o.cancelled_amount ?? o.total_amount) : o.total_amount;
+        return sum + (Number(amt) || 0);
+      }, 0);
       if (totalEl) totalEl.textContent = formatMoney(filteredTotal);
     } else {
       if (countEl) countEl.textContent = String(loadedSummary?.order_count ?? loadedOrders.length);
@@ -192,11 +201,15 @@
         <tr class="border-b border-slate-100 hover:bg-slate-50">
           <td class="history-col-order px-4 py-2 font-mono text-xs">#${escapeHtml(o.id)}</td>
           <td class="px-4 py-2 font-medium">${escapeHtml(voucherLabel(o))}</td>
-          <td class="px-4 py-2">${statusBadge(o.status)}</td>
+          <td class="px-4 py-2">${statusBadge(o)}</td>
           <td class="px-4 py-2">${escapeHtml(formatTime(o.created_at))}</td>
           <td class="px-4 py-2">${escapeHtml(o.cashier_name || '—')}</td>
           <td class="px-4 py-2 text-right text-xs">${escapeHtml(discountSummary(o))}</td>
-          <td class="px-4 py-2 text-right">${escapeHtml(formatMoney(o.total_amount))}</td>
+          <td class="px-4 py-2 text-right">${escapeHtml(formatMoney(
+            selectedStatusFilter() === 'cancelled'
+              ? (o.cancelled_amount ?? o.total_amount)
+              : o.total_amount
+          ))}</td>
           <td class="px-4 py-2 text-right">
             <button type="button" data-view-order-id="${o.id}"
               class="px-3 py-1 text-xs font-medium rounded bg-slate-800 text-white hover:bg-slate-900">
@@ -252,7 +265,7 @@
       order.voucher_no
         ? `<p><span class="text-slate-500">Voucher:</span> ${escapeHtml(order.voucher_no)}</p>`
         : '',
-      `<p><span class="text-slate-500">Status:</span> ${statusBadge(order.status)}</p>`,
+      `<p><span class="text-slate-500">Status:</span> ${statusBadge(order)}</p>`,
       `<p><span class="text-slate-500">Time:</span> ${escapeHtml(formatTime(order.created_at))}</p>`,
       `<p><span class="text-slate-500">Type:</span> ${escapeHtml(typeLabel)}</p>`,
       order.customer_name ? `<p><span class="text-slate-500">Customer:</span> ${escapeHtml(order.customer_name)}</p>` : '',
@@ -265,7 +278,10 @@
       Number(order.item_discount_total) > 0
         ? `<p><span class="text-slate-500">Item discounts:</span> ${escapeHtml(formatMoney(order.item_discount_total))}</p>`
         : '',
-      `<p><span class="text-slate-500">Total:</span> <strong>${escapeHtml(formatMoney(order.total_amount))}</strong></p>`,
+      Number(order.cancelled_amount) > 0
+        ? `<p><span class="text-slate-500">Cancelled amount:</span> ${escapeHtml(formatMoney(order.cancelled_amount))}</p>`
+        : '',
+      `<p><span class="text-slate-500">Bill total:</span> <strong>${escapeHtml(formatMoney(order.total_amount))}</strong></p>`,
     ].join('');
 
     const items = Array.isArray(order.items) ? order.items : [];

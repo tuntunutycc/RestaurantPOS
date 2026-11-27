@@ -23,7 +23,7 @@ Bilingual guide to what each login role can do in the current Restaurant POS.
 | Turn stock tracking on/off · stock ဖွင့်ပိတ် | ❌ | ❌ | ✅ | ✅ | ❌ |
 | Menu / tables / printers / staff | ❌ | ❌ | ✅ | ✅ | ❌ |
 | Order History (paid) · နေ့စဉ်ဘောက်ချာ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| Cancelled order history · cancel စာရင်း | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Cancelled order history (full + partial) · cancel စာရင်း | ❌ | ❌ | ✅ | ✅ | ❌ |
 | Full sales reports · အစီရင်ခံစာ | ❌ | limited | ✅ | ✅ | ✅ |
 | Create admin accounts · admin ဖန်တီး | ❌ | ❌ | ❌ | ✅ | ❌ |
 
@@ -124,7 +124,8 @@ Everything cashier can do for billing, **plus**:
   ဝန်ထမ်း (cashier, waiter, account)  
 - **Reports:** sales, item-wise qty, staff, insights, cancellations summary  
   အစီရင်ခံစာများ (item sales အပါအဝင်)  
-- **Order History:** paid **and Cancelled** (who cancelled)  
+- **Order History:** paid **and Cancelled (full + partial)** — partial = paid voucher with some voided lines; who cancelled per line  
+
   နေ့စဉ်ဘောက်ချာ + **Cancelled** စာရင်း (ဘယ်သူ cancel)  
 - Cancel submitted items / help floor when waiter cannot cancel  
   Submit ပြီး cancel လုပ်ပေးခြင်း  

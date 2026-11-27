@@ -38,7 +38,8 @@ Staff use item-level cancel. Optional `POST /api/orders/{id}/cancel` stays for A
 ## Cancel audit + history (admin)
 - On cancel, set `order_items.cancelled_by_id` + `cancelled_at` (startup ALTER; NULL for older rows → show Unknown)
 - `GET /api/orders/daily-history?status=cancelled|all` — **root/admin only**; default `paid` unchanged for cashier
-- Order History UI: Status filter (admin); detail shows cancelled-by per line
+- **`status=cancelled` includes both** fully voided bills (`order.status=cancelled`) **and** paid vouchers that still have one or more cancelled lines (partial cancel). Response adds `cancel_scope` (`full`|`partial`) and `cancelled_amount` (sum of voided line subtotals). Cancelled list lines are the voided lines; paid list stays charged lines only.
+- Order History UI: Status filter (admin) label “Cancelled (full + partial)”; Partial cancel badge; detail shows cancelled-by per line
 - Excel export includes Status + Cancelled By
 
 ## Related
