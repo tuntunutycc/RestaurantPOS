@@ -69,7 +69,7 @@ For each selected add-on of a line, the server looks for an option of that menu 
 - **Not found, or the option is not linked:** unchanged from today - the client's price is used and nothing extra is stored. A `linked_menu_item_id` sent by a client for such a modifier is dropped.
 - The computed price goes through the same limits as today (`ModifierMoney`, line total not negative / finite -> `400` before anything is saved).
 - The line `subtotal` formula is unchanged: `(discounted_base + unit_tax + sum(price * quantity)) * qty`.
-- A sold-out (`is_available = false`) target does not affect the add-on.
+- **Sold-out / missing target blocks the linked add-on (owner 2026-11-27):** if the target is soft-deleted / not found, or `is_available = false` (In Stock off, including stock qty 0 that auto-sold-out the target), ordering that linked option answers `400` with a clear message and writes nothing. Unlinked options are unchanged. When the target is In Stock again, the linked add-on is orderable again (no separate flag). Waiter UI hides/disables sold-out linked options so staff cannot pick them.
 
 ## FR-L5: Money history is untouched
 Changing the target's price changes **future** orders only. Existing order lines (open or paid), totals, receipts, kitchen payloads, Order History and reports are never recomputed (they read `subtotal` and the `selected_modifiers` snapshot). Locked in by tests.

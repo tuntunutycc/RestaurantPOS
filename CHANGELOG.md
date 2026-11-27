@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-27 — Sold-out main item blocks linked submenu add-ons
+
+### Summary
+If a main menu item is **In Stock off** (`is_available=false`), waiter/cashier can no longer order it as a **linked** submenu/add-on on another dish. Server returns `400` (no order written). Waiter UI shows those options as Sold Out and disables them. Unlinked add-ons and other POS flows are unchanged; turning In Stock back on restores the linked add-on.
+
+### Changed
+- `services/menu_links.resolve_linked_modifier` — refuse sold-out / missing target
+- `POST /orders/submit` — validate lines (incl. linked add-ons) **before** creating a new order, so a refused submit leaves no empty orphan order
+- `static/waiter.js` — disable sold-out linked options in the customize modal
+- Specs: `feature-linked-addons` FR-L4; tests in `tests/test_linked_addons.py`
+- `tests/test_cross_feature_regression.py` — sold-out link × cancel RBAC × stock × voucher/Order # × history roles
+
 ## 2026-11-26 — Menu Items table: sticky Name / Actions on horizontal scroll
 
 ### Summary

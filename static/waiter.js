@@ -246,6 +246,15 @@ function getMenuItemById(id) {
   return menuItems.find((m) => m.id === id) || null;
 }
 
+/** Linked submenu follows the main item's In Stock flag (specs/feature-linked-addons FR-L4). */
+function isLinkedAddonUnavailable(opt) {
+  const linkId = Number(opt?.linked_menu_item_id);
+  if (!Number.isFinite(linkId) || linkId <= 0) return false;
+  const target = getMenuItemById(linkId);
+  if (!target) return true; // missing from live menu → treat as unavailable
+  return target.is_available === false;
+}
+
 function showWarning(message) {
   if (window.toast?.warning) {
     window.toast.warning(message);
@@ -1435,6 +1444,7 @@ function bindPredefinedInstructionChips() {
 function getSelectedModifiersFromModal() {
   const selected = [];
   document.querySelectorAll('[data-modifier-option]').forEach((input) => {
+    if (input.disabled || input.getAttribute('data-mod-sold-out') === '1') return;
     const mode = String(input.getAttribute('data-modifier-mode') || 'check');
     if (mode === 'qty') {
       const qty = Math.max(0, Math.floor(toNumber(input.value, 0)));
@@ -1486,11 +1496,12 @@ function bindModifierQtySteppers(groupsEl) {
   groupsEl.dataset.qtyBound = '1';
   groupsEl.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-mod-qty-btn]');
-    if (!btn || !groupsEl.contains(btn)) return;
+    if (!btn || !groupsEl.contains(btn) || btn.disabled) return;
     const wrap = btn.closest('[data-mod-qty-wrap]');
+    if (wrap?.getAttribute('data-mod-sold-out') === '1') return;
     const input = wrap?.querySelector('[data-modifier-option][data-modifier-mode="qty"]');
     const display = wrap?.querySelector('[data-mod-qty-display]');
-    if (!input) return;
+    if (!input || input.disabled) return;
     const delta = btn.getAttribute('data-mod-qty-btn') === 'plus' ? 1 : -1;
     const next = Math.max(0, Math.floor(toNumber(input.value, 0) + delta));
     input.value = String(next);
@@ -1535,12 +1546,15 @@ function openModifierModal(menuItem) {
   groups.forEach((group, groupIndex) => {
     const options = Array.isArray(group?.options) ? group.options : [];
     options.forEach((opt) => {
+      const soldOut = isLinkedAddonUnavailable(opt);
       flatOptions.push({
         name: opt?.name || 'Option',
         price: toNumber(opt?.price, 0),
         groupName: String(group?.group || '').trim(),
         required: !!group?.is_required,
         groupIndex,
+        linked_menu_item_id: opt?.linked_menu_item_id ?? null,
+        soldOut,
       });
     });
   });
@@ -1551,6 +1565,7 @@ function openModifierModal(menuItem) {
       .map((group, i) => ({ group, i }))
       .filter(({ group }) => group && group.is_required);
     const optionalOptions = flatOptions.filter((o) => !o.required);
+    const soldOutBadge = `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700">${escapeHtml(t('sold_out', 'Sold Out'))}</span>`;
 
     const requiredHtml = requiredBlocks.map(({ group, i }) => {
       const options = Array.isArray(group?.options) ? group.options : [];
@@ -1561,9 +1576,11 @@ function openModifierModal(menuItem) {
             ${escapeHtml(title)} <span class="text-red-600">*</span>
           </p>
           <div class="space-y-1.5">
-            ${options.map((opt) => `
-              <label class="flex items-center justify-between gap-2 text-sm">
-                <span class="flex items-center gap-2">
+            ${options.map((opt) => {
+              const soldOut = isLinkedAddonUnavailable(opt);
+              return `
+              <label class="flex items-center justify-between gap-2 text-sm ${soldOut ? 'opacity-60' : ''}">
+                <span class="flex items-center gap-2 min-w-0">
                   <input
                     type="radio"
                     name="mod-group-${i}"
@@ -1573,12 +1590,14 @@ function openModifierModal(menuItem) {
                     data-option-name="${escapeAttr(opt?.name || '')}"
                     data-option-price="${toNumber(opt?.price, 0)}"
                     class="rounded border-slate-300"
+                    ${soldOut ? 'disabled' : ''}
                   />
-                  <span>${escapeHtml(opt?.name || 'Option')}</span>
+                  <span class="truncate">${escapeHtml(opt?.name || 'Option')}</span>
+                  ${soldOut ? soldOutBadge : ''}
                 </span>
-                <span class="text-slate-600">+${formatMoney(toNumber(opt?.price, 0))}</span>
-              </label>
-            `).join('')}
+                <span class="text-slate-600 shrink-0">+${formatMoney(toNumber(opt?.price, 0))}</span>
+              </label>`;
+            }).join('')}
           </div>
         </div>
       `;
@@ -1589,13 +1608,14 @@ function openModifierModal(menuItem) {
         <div class="border border-slate-200 rounded-md p-3">
           <div class="space-y-1.5">
             ${optionalOptions.map((opt) => `
-              <div class="flex items-center justify-between gap-2 text-sm" data-mod-qty-wrap="1">
+              <div class="flex items-center justify-between gap-2 text-sm ${opt.soldOut ? 'opacity-60' : ''}" data-mod-qty-wrap="1" ${opt.soldOut ? 'data-mod-sold-out="1"' : ''}>
                 <span class="min-w-0">
                   <span class="font-medium text-slate-800">${escapeHtml(opt.name)}</span>
                   <span class="text-slate-600 ml-1">+${formatMoney(opt.price)}</span>
+                  ${opt.soldOut ? `<span class="ml-1">${soldOutBadge}</span>` : ''}
                 </span>
                 <span class="flex items-center gap-1 shrink-0">
-                  <button type="button" data-mod-qty-btn="minus" class="px-2 py-1 bg-gray-200 rounded text-gray-700 hover:bg-gray-300 font-semibold" aria-label="Decrease">-</button>
+                  <button type="button" data-mod-qty-btn="minus" class="px-2 py-1 bg-gray-200 rounded text-gray-700 hover:bg-gray-300 font-semibold" aria-label="Decrease" ${opt.soldOut ? 'disabled' : ''}>-</button>
                   <span data-mod-qty-display class="w-6 text-center font-medium">0</span>
                   <input type="hidden" value="0"
                     data-modifier-option="1"
@@ -1603,8 +1623,9 @@ function openModifierModal(menuItem) {
                     data-group-name="${escapeAttr(opt.groupName)}"
                     data-option-name="${escapeAttr(opt.name)}"
                     data-option-price="${opt.price}"
+                    ${opt.soldOut ? 'disabled data-mod-sold-out="1"' : ''}
                   />
-                  <button type="button" data-mod-qty-btn="plus" class="px-2 py-1 bg-gray-200 rounded text-gray-700 hover:bg-gray-300 font-semibold" aria-label="Increase">+</button>
+                  <button type="button" data-mod-qty-btn="plus" class="px-2 py-1 bg-gray-200 rounded text-gray-700 hover:bg-gray-300 font-semibold" aria-label="Increase" ${opt.soldOut ? 'disabled' : ''}>+</button>
                 </span>
               </div>
             `).join('')}

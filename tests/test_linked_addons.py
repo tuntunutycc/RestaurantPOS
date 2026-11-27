@@ -451,13 +451,51 @@ def test_target_priced_zero_gives_a_free_addon_without_error(client, db_session,
     assert res.json()["total_amount"] == 2000.0
 
 
-def test_deleted_target_falls_back_to_the_stored_price(client, db_session, auth_headers):
+def test_deleted_target_refuses_linked_addon(client, db_session, auth_headers):
+    """Forced soft-delete (API delete is blocked while linked): linked add-on cannot be ordered."""
     shop, target, holder = _setup_linked(client, auth_headers, db_session)
+    before = db_session.query(Order).count()
     db_session.query(MenuItem).filter(MenuItem.id == target.id).update({MenuItem.is_deleted: True})
-    db_session.commit()  # forced: the delete rule makes this impossible through the API
+    db_session.commit()
     res = _order(client, auth_headers, shop.table, holder["id"], [_mod("Egg", 1)])
-    assert res.status_code == 200, res.text
-    assert res.json()["total_amount"] == 2700.0
+    assert res.status_code == 400, res.text
+    assert "no longer available" in res.text.lower() or "sold out" in res.text.lower() or "Egg" in res.text
+    assert db_session.query(Order).count() == before
+
+
+@pytest.mark.parametrize("path", ["create", "submit"])
+def test_sold_out_target_blocks_linked_addon(client, db_session, auth_headers, path):
+    """Main item In Stock off → linked submenu cannot be ordered (server authority)."""
+    shop, target, holder = _setup_linked(client, auth_headers, db_session)
+    flip = client.patch(
+        f"/api/menu-items/{target.id}/availability",
+        headers=auth_headers("cashier"),
+        json={"is_available": False},
+    )
+    assert flip.status_code == 200, flip.text
+    before = db_session.query(Order).count()
+    table = shop.new_table() if path == "submit" else shop.table
+    res = _order(client, auth_headers, table, holder["id"], [_mod("Egg", 700)], path=path)
+    assert res.status_code == 400, res.text
+    assert "sold out" in res.text.lower()
+    assert db_session.query(Order).count() == before
+    # Unlinked add-on on the same holder still works; restock restores the link.
+    holder2 = _created(
+        client, auth_headers, shop,
+        [_opt("Egg", 700, link=target.id), _opt("Note", 50)],
+        price=2000.0,
+    )
+    ok_unlinked = _order(client, auth_headers, shop.new_table(), holder2["id"], [_mod("Note", 50)])
+    assert ok_unlinked.status_code == 200, ok_unlinked.text
+    assert ok_unlinked.json()["total_amount"] == 2050.0
+    assert client.patch(
+        f"/api/menu-items/{target.id}/availability",
+        headers=auth_headers("cashier"),
+        json={"is_available": True},
+    ).status_code == 200
+    restored = _order(client, auth_headers, shop.new_table(), holder["id"], [_mod("Egg", 1)])
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["total_amount"] == 2700.0
 
 
 def test_snapshot_key_only_for_linked_and_client_link_ids_are_ignored(client, db_session, auth_headers):

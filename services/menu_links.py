@@ -13,6 +13,9 @@ Effective price of a linked option: ``price_override`` if set, else the target's
 ``price`` of a linked option is kept equal to the effective price by the server (on save and
 when the target's price changes), so the fallback is never stale or accidentally ``0``.
 
+Ordering a linked option refuses (``400``) when the target is sold out or soft-deleted;
+unlinked options are unchanged.
+
 No router imports here, so routers and tests can both use it.
 """
 
@@ -189,16 +192,48 @@ def sync_dependents_price(db: Session, target: MenuItem) -> list[MenuItem]:
     return changed
 
 
+def _refuse_unavailable_linked_target(
+    db: Session, *, option: dict, holder_name: str, addon_name: str
+) -> None:
+    """FR-L4: sold-out or missing main item → linked submenu cannot be ordered."""
+    target_id = option.get(LINK_KEY)
+    if target_id is None:
+        return
+    target = _live_target(db, target_id)
+    if target is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Add-on '{addon_name}' on '{holder_name}' is linked to a menu item "
+                "that is no longer available, so it cannot be ordered."
+            ),
+        )
+    if not bool(getattr(target, "is_available", True)):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Add-on '{addon_name}' on '{holder_name}' cannot be ordered because "
+                f"'{target.name}' is sold out."
+            ),
+        )
+
+
 def resolve_linked_modifier(db: Session, menu_item: MenuItem, group, name) -> tuple[float, int] | None:
     """For an add-on picked on an order line: ``(effective price, target id)`` if the menu
     item has a **linked** option with this ``(group, name)``; ``None`` otherwise (then the
-    caller keeps today's behaviour for unlinked add-ons)."""
+    caller keeps today's behaviour for unlinked add-ons).
+
+    Raises ``400`` when the linked target is sold out or missing (FR-L4).
+    """
     want = (_norm_group(group), _norm_name(name))
     for opt_group, option in _iter_options(menu_item.modifiers_config):
         if option.get(LINK_KEY) is None:
             continue
         if (_norm_group(opt_group.get("group")), _norm_name(option.get("name"))) != want:
             continue
+        _refuse_unavailable_linked_target(
+            db, option=option, holder_name=menu_item.name, addon_name=want[1]
+        )
         price = effective_option_price(db, option)
         if not math.isfinite(price) or abs(price) > MAX_MENU_MONEY:
             raise HTTPException(

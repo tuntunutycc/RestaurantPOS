@@ -28,7 +28,8 @@ FR-L3 sync
 FR-L4 ordering (three paths: new order, add to order, `submit_order`)
 - [x] Waiter sends a stale/wrong price for a linked add-on -> the line uses the live target price; `subtotal` equals `(base + tax + effective * qty_mod) * qty`.
 - [x] Override option -> override price. Target price changed to `0` -> add-on `0`, no error.
-- [x] Target soft-deleted after linking is impossible by FR-L2; if the data is forced that way (test sets it directly), the stored `option.price` fallback is used, no `500`.
+- [x] Target soft-deleted after linking is impossible by FR-L2; if forced in DB, ordering the linked add-on → `400` (no order written).
+- [x] Target `is_available=false` (In Stock off) → linked add-on `400` on create/submit; unlinked options still orderable; restock restores linked ordering.
 - [x] Snapshot: linked add-on stores `linked_menu_item_id`; unlinked add-on stores exactly `{name, price, group, quantity}` (no extra key); a client-sent `linked_menu_item_id` on an unlinked modifier is dropped.
 - [x] Modifier name that matches no option -> client price used (documented D5).
 - [x] Bad computed price (over the limit / makes the line negative) -> `400` before anything is saved.

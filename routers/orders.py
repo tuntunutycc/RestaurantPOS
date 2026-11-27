@@ -1451,6 +1451,47 @@ async def submit_order(
 
     is_new_order = order is None
 
+    # Validate every line (incl. linked sold-out add-ons → 400) BEFORE creating/flushing
+    # a new Order, so a refused submit never leaves an empty orphan order.
+    prepared_lines: list[dict[str, Any]] = []
+    batch_total = 0.0
+    for line in body.items:
+        menu_item = (
+            db.query(MenuItem)
+            .options(joinedload(MenuItem.category))
+            .filter(MenuItem.id == line.menu_item_id, MenuItem.is_deleted.is_(False))
+            .first()
+        )
+        if not menu_item:
+            raise HTTPException(status_code=404, detail=f"Menu item id {line.menu_item_id} not found")
+        if line.quantity < 1:
+            raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
+        selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
+        is_takeaway = bool(getattr(line, "is_takeaway", False))
+        base_price, unit_discount, unit_tax, subtotal = _calculate_order_line_pricing(
+            menu_item,
+            is_takeaway=is_takeaway,
+            quantity=line.quantity,
+            selected_modifiers=selected_modifiers,
+        )
+        note_value = (line.note or line.special_instructions or "").strip() or None
+        batch_total = _round_money(batch_total + subtotal)
+        category = getattr(menu_item, "category", None)
+        prepared_lines.append(
+            {
+                "menu_item": menu_item,
+                "quantity": line.quantity,
+                "subtotal": subtotal,
+                "selected_modifiers": selected_modifiers,
+                "note": note_value,
+                "base_price": base_price,
+                "unit_discount": unit_discount,
+                "unit_tax": unit_tax,
+                "is_takeaway": is_takeaway,
+                "printer_route": resolve_printer_route(getattr(category, "printer_route", None)),
+            }
+        )
+
     if order is None:
         # No open order yet: start a new order, first batch = 1
         order = Order(
@@ -1475,7 +1516,6 @@ async def submit_order(
         current_max_batch = current_max_batch or 1
         new_batch_number = current_max_batch + 1
 
-    batch_total = 0.0
     batch_items_detail: list[OrderItemDetail] = []
     # One entry per submitted line (modifiers stay under that line — Pattern A).
     # Whether they print as separate slips or one combined slip is decided below.
@@ -1489,75 +1529,54 @@ async def submit_order(
         "batch_number": new_batch_number,
     }
 
-    for line in body.items:
-        menu_item = (
-            db.query(MenuItem)
-            .options(joinedload(MenuItem.category))
-            .filter(MenuItem.id == line.menu_item_id, MenuItem.is_deleted.is_(False))
-            .first()
-        )
-        if not menu_item:
-            raise HTTPException(status_code=404, detail=f"Menu item id {line.menu_item_id} not found")
-        if line.quantity < 1:
-            raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
-        selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
-        is_takeaway = bool(getattr(line, "is_takeaway", False))
-        base_price, unit_discount, unit_tax, subtotal = _calculate_order_line_pricing(
-            menu_item,
-            is_takeaway=is_takeaway,
-            quantity=line.quantity,
-            selected_modifiers=selected_modifiers,
-        )
-        note_value = (line.note or line.special_instructions or "").strip() or None
-        batch_total = _round_money(batch_total + subtotal)
+    for prepared in prepared_lines:
+        menu_item = prepared["menu_item"]
         order_line = OrderItem(
             order_id=order.id,
-            menu_item_id=line.menu_item_id,
-            quantity=line.quantity,
-            subtotal=_round_money(subtotal),
+            menu_item_id=menu_item.id,
+            quantity=prepared["quantity"],
+            subtotal=_round_money(prepared["subtotal"]),
             batch_number=new_batch_number,
             batch_status="pending",
             created_by_id=current_user.id,
-            selected_modifiers=selected_modifiers,
-            note=note_value,
-            special_instructions=note_value,
+            selected_modifiers=prepared["selected_modifiers"],
+            note=prepared["note"],
+            special_instructions=prepared["note"],
             menu_item_name_at_sale=menu_item.name,
-            unit_price_at_sale=base_price,
-            unit_discount_at_sale=unit_discount,
-            unit_tax_at_sale=unit_tax,
+            unit_price_at_sale=prepared["base_price"],
+            unit_discount_at_sale=prepared["unit_discount"],
+            unit_tax_at_sale=prepared["unit_tax"],
             category_name_at_sale=getattr(getattr(menu_item, "category", None), "name", None),
-            is_takeaway=is_takeaway,
+            is_takeaway=prepared["is_takeaway"],
         )
         db.add(order_line)
         print_job_lines.append(order_line)
         batch_items_detail.append(
             OrderItemDetail(
                 menu_item_name=menu_item.name,
-                quantity=line.quantity,
-                subtotal=subtotal,
-                unit_price_at_sale=base_price,
-                unit_discount_at_sale=unit_discount,
-                unit_tax_at_sale=unit_tax,
+                quantity=prepared["quantity"],
+                subtotal=prepared["subtotal"],
+                unit_price_at_sale=prepared["base_price"],
+                unit_discount_at_sale=prepared["unit_discount"],
+                unit_tax_at_sale=prepared["unit_tax"],
                 batch_number=new_batch_number,
                 menu_item_image_url=getattr(menu_item, "image_url", None),
                 waiter_name=current_user.username,
-                selected_modifiers=selected_modifiers,
-                note=note_value,
-                special_instructions=note_value,
-                is_takeaway=is_takeaway,
+                selected_modifiers=prepared["selected_modifiers"],
+                note=prepared["note"],
+                special_instructions=prepared["note"],
+                is_takeaway=prepared["is_takeaway"],
             )
         )
-        category = getattr(menu_item, "category", None)
-        printer_route = resolve_printer_route(getattr(category, "printer_route", None))
         print_jobs.append(
             (
-                printer_route,
+                prepared["printer_route"],
                 {
                     "item_name": menu_item.name,
-                    "quantity": line.quantity,
-                    "note": note_value,
-                    "selected_modifiers": selected_modifiers,
-                    "is_takeaway": is_takeaway,
+                    "quantity": prepared["quantity"],
+                    "note": prepared["note"],
+                    "selected_modifiers": prepared["selected_modifiers"],
+                    "is_takeaway": prepared["is_takeaway"],
                 },
             )
         )

@@ -198,6 +198,8 @@ Kitchen slip ထွက်ပြီးသားကို POS က စက္ကူ�
   `0` ရောက်ရင် အလိုအလျောက် ရောင်းပြတ်  
 - Raising qty again does **not** auto-enable (turn Available on manually)  
   Stock တိုးတင်ရုံနှင့် အလိုအလျောက် Available မဖြစ်  
+- **Linked submenu / add-on:** if the main menu item is In Stock **off**, that linked option cannot be ordered either (waiter shows Sold Out; server refuses). Unlinked options are unchanged. Turning the main item back on restores the link.  
+  **Link လုပ်ထားသော submenu:** main ကို In Stock **ပိတ်**ရင် submenu အဖြစ်လည်း မမှာရ။ Link မရှိသော option များ မထိပါ။ Main ပြန်ဖွင့်ရင် အလိုအလျောက် ပြန်မှာရသည်။  
 
 ### Numbers on tickets · နံပါတ်များ (စာရင်းကိုက်)
 
