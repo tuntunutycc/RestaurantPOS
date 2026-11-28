@@ -562,9 +562,22 @@ function renderCategoryTabs() {
   });
 }
 
+function sortMenuItemsBySerial(items) {
+  return [...items].sort((a, b) => {
+    const sa = Number(a.sort_order);
+    const sb = Number(b.sort_order);
+    const aOrder = Number.isFinite(sa) ? sa : Number(a.id) || 0;
+    const bOrder = Number.isFinite(sb) ? sb : Number(b.id) || 0;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+}
+
 function getFilteredMenuItems() {
-  if (activeCategoryId == null) return menuItems;
-  return menuItems.filter((m) => m.category_id === activeCategoryId);
+  const base = activeCategoryId == null
+    ? menuItems
+    : menuItems.filter((m) => m.category_id === activeCategoryId);
+  return sortMenuItemsBySerial(base);
 }
 
 function renderMenu() {
@@ -2192,6 +2205,7 @@ function connectWebSocket() {
             image_url: item.image_url ?? null,
             is_available: item.is_available !== false,
             is_promoted: item.is_promoted === true,
+            sort_order: item.sort_order != null ? Number(item.sort_order) : item.id,
             modifiers_config: Array.isArray(item.modifiers_config) ? item.modifiers_config : [],
           });
           renderCategoryTabs();

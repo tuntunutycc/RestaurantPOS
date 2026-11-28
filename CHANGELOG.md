@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-11-28 — Partial cancel history shows voided + kept lines
+
+### Summary
+Order History **Partial cancel** (Paid and Cancelled filters) now lists every line on the bill: kept items plus the cashier-cancelled item(s) with Cancelled-by. No DB schema change — uses existing `item_status` / cancel audit columns. Money totals unchanged.
+
+### Changed
+- `services/order_history.py` — `history_lines_for_order` for partial voids
+- `static/order-history.js` — Cancelled badge / highlight on voided lines
+- `tests/test_cancelled_order_history.py`; specs / api-reference
+
+## 2026-11-28 — Menu item serial sort_order (Asc/Desc)
+
+### Summary
+Admin can number menu items with a serial `sort_order`. Lists (All and per-category) and the Waiter menu follow that order; Asc/Desc toggle on Admin Menu Items.
+
+### Changed
+- `MenuItem.sort_order` + startup ALTER/backfill; create defaults to `max+1`
+- `GET /api/menu-items/?sort=asc|desc` (default asc)
+- Admin UI: `#` column (inline save), Serial form field, Asc/Desc
+- Waiter menu preserves `sort_order`
+- Specs `feature-menu-sort-order`; `tests/test_menu_sort_order.py`
+
 ## 2026-11-27 — Concurrency-safe checkout/submit + sold-out mains on API
 
 ### Summary

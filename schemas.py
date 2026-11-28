@@ -485,6 +485,7 @@ class MenuItemCreate(BaseModel):
     is_promoted: bool = False
     track_stock: bool = False
     stock_qty: int = Field(default=0, ge=0)
+    sort_order: int | None = Field(default=None, ge=0)
     modifiers_config: List[ModifierGroup] = Field(default_factory=list)
 
     @field_validator("name")
@@ -524,6 +525,7 @@ class MenuItemResponse(BaseModel):
     is_promoted: bool = False
     track_stock: bool = False
     stock_qty: int = 0
+    sort_order: int = 0
     modifiers_config: List[ModifierGroup] = Field(default_factory=list)
 
     @field_validator("modifiers_config", mode="before")
@@ -571,6 +573,7 @@ class MenuItemUpdate(BaseModel):
     is_promoted: bool | None = None
     track_stock: bool | None = None
     stock_qty: int | None = Field(default=None, ge=0)
+    sort_order: int | None = Field(default=None, ge=0)
     modifiers_config: List[ModifierGroup] | None = None
 
     @field_validator("name")

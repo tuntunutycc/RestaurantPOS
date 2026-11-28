@@ -61,7 +61,7 @@ Body: login requests accept optional `device_id` for session binding.
 | GET | `/api/categories/` | authenticated |
 | POST | `/api/categories/` | `root`, `admin` |
 | PUT/DELETE | `/api/categories/{category_id}` | `root`, `admin` |
-| GET | `/api/menu-items/` | authenticated |
+| GET | `/api/menu-items/` | authenticated. Ordered by `sort_order` then `id`. Optional `?sort=asc\|desc` (default `asc`). Optional `?category_id=` |
 | POST | `/api/menu-items/` | **`root`, `admin` only** (same input rules as PUT) |
 | POST | `/api/menu-items/upload` | **`root`, `admin` only** (price finite, `0 … 1,000,000,000`; name 1–255; category must exist) |
 | PUT | `/api/menu-items/{item_id}` | **`root`, `admin` only** (partial update). Money fields finite and `0 … 1,000,000,000`; percentages ≤ 100; name not blank; `category_id` must exist (`404`); an explicit `null` for a required field → `422`. See `specs/feature-menu-price-safety` |
@@ -73,7 +73,7 @@ Body: login requests accept optional `device_id` for session binding.
 
 See `specs/feature-menu-rbac/` for cashier availability-only contract.
 
-**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `track_stock` (default false), `stock_qty` (default 0; meaningful when tracking), `modifiers_config`, etc. Stock decrements only at checkout (`specs/feature-menu-stock`).
+**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `track_stock` (default false), `stock_qty` (default 0; meaningful when tracking), `sort_order` (integer serial for Admin/Waiter list order; create omits → `max+1`), `modifiers_config`, etc. Stock decrements only at checkout (`specs/feature-menu-stock`). Display order: `specs/feature-menu-sort-order`.
 
 **Modifiers:** `modifiers_config` = `[{ group, is_required, options: [{ name, price }] }]`. Order lines use `selected_modifiers: [{ name, price, group?, quantity? }]` (`quantity` default 1; money = `sum(price * quantity)`).
 
@@ -133,7 +133,7 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/active-takeaways` | `list[ActiveTakeawayOrderResponse]` | `order_type=takeaway`, not paid/cancelled |
 | GET | `/api/orders/tables` | `list[OrderResponseDetail]` | Checkout-ready tables: one canonical order per table, sorted by table. Takeaway orders (no table) are not listed here, use `GET /api/orders/active-takeaways`. Never `500` because of an open takeaway. |
 | GET | `/api/orders/active-by-table/{table_id}` | `OrderResponseDetail` | |
-| GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → **admin/root only** (`403` for cashier). `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` for paid. |
+| GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → **admin/root only** (`403` for cashier). `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). **Partial** orders return **all** lines (kept + voided) on paid/cancelled/all so the voided item is visible; full voids still list cancelled lines only. Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` for paid. |
 | GET | `/api/orders/daily-history/export?date=&discount=&status=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
 | PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy bulk cancel path |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |

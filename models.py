@@ -120,6 +120,8 @@ class MenuItem(Base):
     # Opt-in stock (specs/feature-menu-stock). Decremented only at checkout.
     track_stock = Column(Boolean, nullable=False, default=False, index=True)
     stock_qty = Column(Integer, nullable=False, default=0)
+    # Display serial for Admin/Waiter lists (specs/feature-menu-sort-order).
+    sort_order = Column(Integer, nullable=False, default=0, index=True)
     # Flexible modifier groups/options config for this menu item.
     modifiers_config = Column(JSON, nullable=False, default=list)
     category_id = Column(

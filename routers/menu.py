@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from sqlalchemy import exists
+from sqlalchemy import exists, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -61,6 +61,12 @@ def _require_category(db: Session, category_id: int) -> None:
     """A menu item must belong to a real category (a missing one hides the item)."""
     if db.query(Category.id).filter(Category.id == category_id).first() is None:
         raise HTTPException(status_code=404, detail=f"Category id {category_id} not found")
+
+
+def _next_sort_order(db: Session) -> int:
+    """Assign new items to the end of the global serial list."""
+    current_max = db.query(func.max(MenuItem.sort_order)).scalar()
+    return int(current_max or 0) + 1
 
 
 @router.post("/categories/", response_model=CategoryResponse)
@@ -203,6 +209,11 @@ async def create_menu_item(
     _require_category(db, item.category_id)
     # Linked add-ons (specs/feature-linked-addons): validate links, server sets the stored price.
     modifiers_config = normalize_modifiers_for_save(db, item.modifiers_config, holder_id=None)
+    sort_order = (
+        int(item.sort_order)
+        if item.sort_order is not None
+        else _next_sort_order(db)
+    )
     db_item = MenuItem(
         name=item.name,
         price=item.price,
@@ -219,6 +230,7 @@ async def create_menu_item(
         is_promoted=item.is_promoted,
         track_stock=bool(item.track_stock),
         stock_qty=int(item.stock_qty or 0),
+        sort_order=sort_order,
         modifiers_config=modifiers_config,
     )
     db.add(db_item)
@@ -278,6 +290,7 @@ async def create_menu_item_upload(
         description=description.strip() if description else None,
         image_url=image_url,
         is_available=True,
+        sort_order=_next_sort_order(db),
         modifiers_config=[],
     )
     db.add(db_item)
@@ -295,14 +308,19 @@ async def create_menu_item_upload(
 @router.get("/menu-items/", response_model=list[MenuItemResponse])
 def list_menu_items(
     category_id: int | None = Query(None, description="Filter by category ID"),
+    sort: str = Query("asc", pattern="^(asc|desc)$", description="Sort by sort_order"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Retrieve all menu items, optionally filtered by category_id. Requires authentication."""
+    """Retrieve menu items ordered by sort_order (then id). Requires authentication."""
     q = db.query(MenuItem)
     q = q.filter(MenuItem.is_deleted.is_(False))
     if category_id is not None:
         q = q.filter(MenuItem.category_id == category_id)
+    if sort == "desc":
+        q = q.order_by(MenuItem.sort_order.desc(), MenuItem.id.desc())
+    else:
+        q = q.order_by(MenuItem.sort_order.asc(), MenuItem.id.asc())
     return q.all()
 
 

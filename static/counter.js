@@ -39,6 +39,7 @@ let editTableId = null;
 let menuItemsCache = [];
 let categoriesCache = [];
 let activeMenuCategoryId = null;
+let menuSortDir = 'asc';
 
 function setActiveMainTab(panel) {
   document.querySelectorAll('.tab-btn[data-target-panel]').forEach((btn) => {
@@ -1643,6 +1644,8 @@ function buildMenuItemPayloadFromForm() {
   const trackStock = !!document.getElementById('item-track-stock')?.checked;
   const stockQtyRaw = document.getElementById('item-stock-qty')?.value.trim() ?? '0';
   const stockQty = Math.max(0, Math.floor(Number(stockQtyRaw || 0)));
+  const sortOrderRaw = document.getElementById('item-sort-order')?.value.trim() ?? '';
+  const sortOrder = sortOrderRaw === '' ? null : Math.floor(Number(sortOrderRaw));
   const modifiersConfig = readModifiersConfigFromEditor();
 
   if (!name) throw new Error('Item name is required.');
@@ -1660,8 +1663,11 @@ function buildMenuItemPayloadFromForm() {
   if (Number.isNaN(stockQty) || stockQty < 0) {
     throw new Error('Stock quantity must be 0 or greater.');
   }
+  if (sortOrder !== null && (Number.isNaN(sortOrder) || sortOrder < 0)) {
+    throw new Error('Serial must be 0 or greater.');
+  }
 
-  return {
+  const payload = {
     name,
     price,
     discount_price: discountPrice,
@@ -1680,6 +1686,8 @@ function buildMenuItemPayloadFromForm() {
     stock_qty: stockQty,
     modifiers_config: modifiersConfig,
   };
+  if (sortOrder !== null) payload.sort_order = sortOrder;
+  return payload;
 }
 
 async function dialogAlert(message, type = 'error', _title = 'Notice') {
@@ -3711,7 +3719,8 @@ async function fetchCategories() {
 }
 
 async function fetchMenuItems() {
-  const res = await fetch(`${API_BASE}/api/menu-items/`, {
+  const sort = menuSortDir === 'desc' ? 'desc' : 'asc';
+  const res = await fetch(`${API_BASE}/api/menu-items/?sort=${sort}`, {
     headers: { ...window.auth.getAuthHeaders() },
   });
   if (window.auth && window.auth.checkUnauthorized(res)) return [];
@@ -3844,6 +3853,8 @@ function resetMenuItemFormMode() {
   if (stockQtyInput) stockQtyInput.value = '';
   if (taxValueInput) taxValueInput.value = '0';
   if (promotedInput) promotedInput.checked = false;
+  const sortOrderInput = document.getElementById('item-sort-order');
+  if (sortOrderInput) sortOrderInput.value = '';
   syncTaxValueFieldState();
   renderModifiersEditor([]);
 }
@@ -3884,6 +3895,8 @@ function startMenuItemEdit(itemId) {
   const stockQtyInput = document.getElementById('item-stock-qty');
   if (trackStockInput) trackStockInput.checked = !!item.track_stock;
   if (stockQtyInput) stockQtyInput.value = item.stock_qty != null ? Number(item.stock_qty) : 0;
+  const sortOrderInput = document.getElementById('item-sort-order');
+  if (sortOrderInput) sortOrderInput.value = item.sort_order != null ? Number(item.sort_order) : '';
   renderModifiersEditor(Array.isArray(item.modifiers_config) ? item.modifiers_config : []);
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -4168,7 +4181,7 @@ function applyMenuCategoryFilter() {
     if (!emptyMsg) {
       emptyMsg = document.createElement('tr');
       emptyMsg.setAttribute('data-menu-filter-empty', '1');
-      emptyMsg.innerHTML = '<td colspan="10" class="py-3 text-slate-500">No items in this category.</td>';
+      emptyMsg.innerHTML = '<td colspan="11" class="py-3 text-slate-500">No items in this category.</td>';
       list.appendChild(emptyMsg);
     }
     emptyMsg.classList.remove('hidden');
@@ -4183,11 +4196,55 @@ function refreshMenuItemsView() {
   applyMenuCategoryFilter();
 }
 
+function syncMenuSortButtons() {
+  const ascBtn = document.getElementById('btn-menu-sort-asc');
+  const descBtn = document.getElementById('btn-menu-sort-desc');
+  if (!ascBtn || !descBtn) return;
+  const ascActive = menuSortDir !== 'desc';
+  ascBtn.className = ascActive
+    ? 'px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white'
+    : 'px-2.5 py-1 text-xs font-medium rounded-md bg-slate-200 text-slate-700 hover:bg-slate-300';
+  descBtn.className = !ascActive
+    ? 'px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white'
+    : 'px-2.5 py-1 text-xs font-medium rounded-md bg-slate-200 text-slate-700 hover:bg-slate-300';
+}
+
+function bindMenuSortControls() {
+  const ascBtn = document.getElementById('btn-menu-sort-asc');
+  const descBtn = document.getElementById('btn-menu-sort-desc');
+  if (!ascBtn || ascBtn.dataset.bound === '1') return;
+  ascBtn.dataset.bound = '1';
+  ascBtn.addEventListener('click', async () => {
+    if (menuSortDir === 'asc') return;
+    menuSortDir = 'asc';
+    syncMenuSortButtons();
+    await loadMenuData();
+  });
+  descBtn.addEventListener('click', async () => {
+    if (menuSortDir === 'desc') return;
+    menuSortDir = 'desc';
+    syncMenuSortButtons();
+    await loadMenuData();
+  });
+}
+
+async function saveMenuItemSortOrder(itemId, sortOrder) {
+  return apiJsonRequest(`${API_BASE}/api/menu-items/${itemId}`, {
+    method: 'PUT',
+    body: { sort_order: sortOrder },
+    fallbackMessage: 'Failed to update serial',
+  }).then((data) => {
+    if (window.toast) window.toast.success('Serial updated.');
+    return data;
+  });
+}
+
 function renderMenuItems(items) {
   const el = document.getElementById('menu-items-list');
   const isAdminPanel = isMenuAdminPanelRole(getCounterUserRole());
+  syncMenuSortButtons();
   if (!items.length) {
-    el.innerHTML = '<tr><td colspan="10" class="py-3 text-slate-500">No menu items yet.</td></tr>';
+    el.innerHTML = '<tr><td colspan="11" class="py-3 text-slate-500">No menu items yet.</td></tr>';
     return;
   }
   el.innerHTML = items
@@ -4209,6 +4266,13 @@ function renderMenuItems(items) {
       const parcel = m.takeaway_price != null && m.takeaway_price !== ''
         ? formatMoney(Number(m.takeaway_price))
         : '—';
+      const serialVal = Math.max(0, Math.floor(Number(m.sort_order) || 0));
+      const serialCell = isAdminPanel
+        ? `<input type="number" min="0" step="1" inputmode="numeric"
+              data-sort-order-input="${m.id}"
+              value="${serialVal}"
+              class="w-14 px-1.5 py-1 border border-slate-300 rounded text-right text-xs" />`
+        : `<span class="text-slate-600">${serialVal}</span>`;
       const stockCell = m.track_stock
         ? `<div class="inline-flex items-center gap-1 justify-end" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">
             <input type="number" min="0" step="1" inputmode="numeric"
@@ -4241,6 +4305,7 @@ function renderMenuItems(items) {
       const nameText = String(m.name || '');
       return `
         <tr class="border-b border-slate-100 align-middle" data-menu-category-id="${m.category_id}">
+          <td class="py-2 pr-3 text-right whitespace-nowrap">${serialCell}</td>
           <td class="menu-col-name py-2 pr-3 font-medium" title="${escapeAttr(nameText)}">
             <div class="truncate">${escapeHtml(nameText)}${isAdminPanel ? promotedBadge : ''}</div>
           </td>
@@ -4359,6 +4424,41 @@ function renderMenuItems(items) {
         btn.disabled = false;
         input.disabled = false;
       }
+    });
+  });
+
+  el.querySelectorAll('[data-sort-order-input]').forEach((input) => {
+    const commit = async () => {
+      const itemId = Number(input.getAttribute('data-sort-order-input'));
+      if (!itemId) return;
+      const next = Math.floor(Number(input.value));
+      if (Number.isNaN(next) || next < 0) {
+        await dialogAlert('Serial must be 0 or greater.', 'error', 'Serial');
+        const cached = menuItemsCache.find((m) => Number(m.id) === itemId);
+        input.value = cached?.sort_order != null ? Number(cached.sort_order) : 0;
+        return;
+      }
+      const cached = menuItemsCache.find((m) => Number(m.id) === itemId);
+      if (cached && Number(cached.sort_order) === next) return;
+      input.disabled = true;
+      try {
+        await saveMenuItemSortOrder(itemId, next);
+        await loadMenuData();
+      } catch (err) {
+        console.error(err);
+        await dialogAlert(err.message || 'Failed to update serial', 'error', 'Serial');
+        input.value = cached?.sort_order != null ? Number(cached.sort_order) : 0;
+        input.disabled = false;
+      }
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      }
+    });
+    input.addEventListener('blur', () => {
+      commit();
     });
   });
 }
@@ -5202,7 +5302,7 @@ async function loadMenuData() {
     console.error(menuItemsResult.reason);
     const menuList = document.getElementById('menu-items-list');
     if (menuList) {
-      menuList.innerHTML = '<tr><td colspan="10" class="py-3 text-red-600">Error loading menu items.</td></tr>';
+      menuList.innerHTML = '<tr><td colspan="11" class="py-3 text-red-600">Error loading menu items.</td></tr>';
     }
   }
 }
@@ -5355,6 +5455,7 @@ function connectCounterWebSocket() {
 
 // Initial load only when authenticated and role-allowed.
 bindCategoryEditModal();
+bindMenuSortControls();
 bindModifiersEditor();
 bindPrinterHealthCheck();
 renderModifiersEditor([]);

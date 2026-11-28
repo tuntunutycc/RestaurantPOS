@@ -342,6 +342,22 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         pass
+    # Display serial for Admin/Waiter lists (specs/feature-menu-sort-order).
+    # Backfill only when the column is first added so intentional 0s are not rewritten.
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE menu_items "
+                    "ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            conn.execute(
+                text("UPDATE menu_items SET sort_order = id WHERE sort_order = 0")
+            )
+    except Exception:
+        pass
     # Cancel audit on order lines (existing menus/orders untouched; NULL until a cancel).
     try:
         from sqlalchemy import text
