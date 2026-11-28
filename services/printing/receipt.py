@@ -69,25 +69,40 @@ def build_receipt_text(
         # Voucher (daily) + Order # (same id as kitchen slips) for reconciliation.
         # Orders without a voucher (queued before the feature) print Order # only.
         *(
-            [f"Voucher: {(voucher_no or '').strip()}", f"Order: #{order_id}"]
+            [f"Voucher: {(voucher_no or '').strip()}"]
             if (voucher_no or "").strip()
-            else [f"Order: #{order_id}"]
+            else []
         ),
-        f"Location: {location_label}",
-        f"Served by: {(served_by or '').strip() or 'Unknown'}",
     ]
+    # Multi-order table bills print Order # sections below; single-order keeps header line.
+    section_ids = []
+    for item in items:
+        try:
+            oid = int(item.get("order_id")) if item.get("order_id") is not None else None
+        except (TypeError, ValueError):
+            oid = None
+        if oid is not None and oid not in section_ids:
+            section_ids.append(oid)
+    if len(section_ids) <= 1:
+        lines.append(f"Order: #{section_ids[0] if section_ids else order_id}")
+    lines.extend(
+        [
+            f"Location: {location_label}",
+            f"Served by: {(served_by or '').strip() or 'Unknown'}",
+        ]
+    )
     cashier_label = (cashier_name or "").strip()
     if cashier_label:
         lines.append(f"Cashier: {cashier_label}")
     if created_at:
         lines.append(f"Time: {created_at}")
     lines.append("---------------------------------")
-    for item in items:
+
+    def _emit_item(item: dict[str, Any]) -> None:
         name = str(item.get("name") or item.get("menu_item_name") or "Item")
         qty = int(item.get("quantity") or 1)
         if qty < 1:
             qty = 1
-        # Review #18: line amount is pre-tax (base − discount + modifiers) × qty.
         line_total = float(item.get("subtotal") or 0.0)
         try:
             unit_tax = float(item.get("unit_tax_at_sale") or 0.0)
@@ -128,6 +143,23 @@ def build_receipt_text(
         if note:
             lines.append(f"    *** Note: {note} ***")
         lines.append(f"    {_money(line_display)}")
+
+    if len(section_ids) > 1:
+        by_order: dict[int, list] = {oid: [] for oid in section_ids}
+        for item in items:
+            try:
+                oid = int(item.get("order_id"))
+            except (TypeError, ValueError):
+                continue
+            if oid in by_order:
+                by_order[oid].append(item)
+        for oid in section_ids:
+            lines.append(f"--- Order #{oid} ---")
+            for item in by_order.get(oid) or []:
+                _emit_item(item)
+    else:
+        for item in items:
+            _emit_item(item)
     lines.extend(
         [
             "---------------------------------",

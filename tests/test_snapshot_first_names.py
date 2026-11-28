@@ -157,10 +157,10 @@ def test_rename_open_bill_old_line_keeps_name_new_line_gets_new_name(client, db_
     order_id = _sell(client, auth_headers, table, item)
     _rename(client, auth_headers, item.id, new)
     again = _sell(client, auth_headers, table, item)
-    assert again == order_id  # added to the same bill
-
-    names = _details_names(client, auth_headers, order_id)
-    assert sorted(names) == sorted([old, new])
+    # Dine-in: each submit is a new Order ID; old bill keeps the sold-as name.
+    assert again != order_id
+    assert _details_names(client, auth_headers, order_id) == [old]
+    assert _details_names(client, auth_headers, again) == [new]
 
 
 def test_rename_does_not_change_money(client, db_session, auth_headers):
@@ -319,8 +319,8 @@ def test_backfill_survives_a_database_error(test_engine):
 def test_new_lines_store_name_and_category_snapshot_in_all_order_paths(client, db_session, auth_headers):
     table, category, item = _shop(db_session)
     first = _sell(client, auth_headers, table, item)  # create_order, new order
-    second = _sell(client, auth_headers, table, item)  # create_order, add to order
-    assert second == first
+    second = _sell(client, auth_headers, table, item)  # create_order, new Order ID
+    assert second != first
     sub = client.post(
         "/api/orders/submit",
         headers=auth_headers("waiter"),
@@ -331,10 +331,15 @@ def test_new_lines_store_name_and_category_snapshot_in_all_order_paths(client, d
         },
     )
     assert sub.status_code == 200, sub.text
-    assert sub.json()["is_new_order"] is False
+    assert sub.json()["is_new_order"] is True
+    third = sub.json()["id"]
 
     db_session.expire_all()
-    lines = db_session.query(OrderItem).filter(OrderItem.order_id == first).all()
+    lines = (
+        db_session.query(OrderItem)
+        .filter(OrderItem.order_id.in_([first, second, third]))
+        .all()
+    )
     assert len(lines) == 3
     assert {(l.menu_item_name_at_sale, l.category_name_at_sale) for l in lines} == {(item.name, category.name)}
 

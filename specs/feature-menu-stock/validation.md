@@ -5,8 +5,9 @@
 - [ ] Waiter cannot patch stock
 - [ ] Untracked item → 400 on stock patch
 - [ ] Qty 0 → unavailable; restock does not auto-enable
-- [ ] Money formulas unchanged; stock only gates checkout with 400
-- [ ] Open unpaid orders do not reduce stock
+- [ ] Cart UI shows stock down on add, up on remove
+- [ ] Submit decrements DB; checkout does not decrement again
+- [ ] Cashier cancel after submit does not restore stock
 - [ ] Existing shops: `track_stock=false` until enabled
 
 ## Automated

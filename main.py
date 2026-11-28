@@ -724,23 +724,13 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         pass
-    # One active order per table: at most one row per table_number with status open/dining
+    # Legacy: one active order per table. Dine-in now allows many unpaid Order IDs
+    # on the same table (specs/feature-order-id-bills) — drop these if present.
     try:
         from sqlalchemy import text
         with engine.begin() as conn:
-            conn.execute(text(
-                "CREATE UNIQUE INDEX idx_one_active_order_per_table ON orders(table_number) "
-                "WHERE status IN ('open','dining')"
-            ))
-    except Exception:
-        pass
-    try:
-        from sqlalchemy import text
-        with engine.begin() as conn:
-            conn.execute(text(
-                "CREATE UNIQUE INDEX idx_one_active_order_per_table_id ON orders(table_id) "
-                "WHERE status IN ('open','dining')"
-            ))
+            conn.execute(text("DROP INDEX IF EXISTS idx_one_active_order_per_table"))
+            conn.execute(text("DROP INDEX IF EXISTS idx_one_active_order_per_table_id"))
     except Exception:
         pass
     # Add pin_code to users table (4-char, unique, nullable)
@@ -793,6 +783,19 @@ async def lifespan(app: FastAPI):
             conn.execute(
                 text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_voucher "
+                    "ON orders (voucher_date, voucher_seq)"
+                )
+            )
+    except Exception:
+        pass
+    # Table settle may share one voucher across several Order IDs — drop unique if present.
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(text("DROP INDEX IF EXISTS ux_orders_voucher"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_orders_voucher "
                     "ON orders (voucher_date, voucher_seq)"
                 )
             )

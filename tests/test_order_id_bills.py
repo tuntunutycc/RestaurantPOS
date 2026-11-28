@@ -1,0 +1,152 @@
+"""Dine-in: new Order ID per submit; table settle + Order # receipt (feature-order-id-bills)."""
+
+from __future__ import annotations
+
+import uuid
+
+from models import Category, MenuItem, Order, PrintJob, Table, Zone
+from services.printing.receipt import build_receipt_text
+
+
+def _seed(db_session, *, price=1000.0):
+    suffix = uuid.uuid4().hex[:6]
+    zone = Zone(name=f"OID-Z-{suffix}")
+    db_session.add(zone)
+    db_session.flush()
+    table = Table(name=f"OID-T-{suffix}", zone_id=zone.id, status="available")
+    cat = Category(name=f"OID-C-{suffix}", printer_route="food")
+    db_session.add_all([table, cat])
+    db_session.flush()
+    item = MenuItem(
+        name=f"OID-M-{suffix}",
+        price=price,
+        category_id=cat.id,
+        is_available=True,
+        modifiers_config=[],
+    )
+    db_session.add(item)
+    db_session.commit()
+    db_session.refresh(table)
+    db_session.refresh(item)
+    return table, item
+
+
+def _submit(client, headers, table_id, item_id, qty=1):
+    return client.post(
+        "/api/orders/submit",
+        headers=headers,
+        json={
+            "table_id": table_id,
+            "order_type": "dine_in",
+            "items": [{"menu_item_id": item_id, "quantity": qty, "selected_modifiers": []}],
+        },
+    )
+
+
+def test_dine_in_second_submit_gets_new_order_id(client, db_session, auth_headers, seed_users):
+    table, item = _seed(db_session)
+    waiter = auth_headers("waiter")
+    first = _submit(client, waiter, table.id, item.id)
+    second = _submit(client, waiter, table.id, item.id)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] != second.json()["id"]
+
+    active = client.get(
+        f"/api/orders/active-by-table/{table.id}",
+        headers=auth_headers("cashier"),
+    )
+    assert active.status_code == 200, active.text
+    body = active.json()
+    assert isinstance(body, list)
+    assert {o["id"] for o in body} == {first.json()["id"], second.json()["id"]}
+
+
+def test_table_checkout_shares_voucher_and_receipt_sections(
+    client, db_session, auth_headers, seed_users
+):
+    table, item = _seed(db_session, price=1500.0)
+    waiter = auth_headers("waiter")
+    a = _submit(client, waiter, table.id, item.id).json()
+    b = _submit(client, waiter, table.id, item.id).json()
+    assert a["id"] != b["id"]
+
+    pay = client.put(
+        f"/api/orders/checkout-by-table/{table.id}",
+        headers=auth_headers("cashier"),
+        json={
+            "payment_method": "cash",
+            "amount_tendered": 3000.0,
+            "issue_receipt": True,
+            "cashier_name": "Daw Su",
+        },
+    )
+    assert pay.status_code == 200, pay.text
+    body = pay.json()
+    assert body["voucher_no"]
+    assert set(body["order_ids"]) == {a["id"], b["id"]}
+    assert body["total_amount"] == 3000.0
+    assert {o["voucher_no"] for o in body["orders"]} == {body["voucher_no"]}
+    assert all(o["status"] == "paid" for o in body["orders"])
+    assert all(o["cashier_name"] == "Daw Su" for o in body["orders"])
+
+    db_session.expire_all()
+    table_row = db_session.query(Table).filter(Table.id == table.id).one()
+    assert table_row.status == "available"
+
+    job = (
+        db_session.query(PrintJob)
+        .filter(PrintJob.kind == "receipt", PrintJob.order_id.in_([a["id"], b["id"]]))
+        .first()
+    )
+    assert job is not None
+    receipt = job.payload if isinstance(job.payload, dict) else {}
+    text = build_receipt_text(
+        order_id=receipt.get("order_id") or a["id"],
+        served_by=receipt.get("served_by"),
+        location_label=receipt.get("location_label") or "Table",
+        items=receipt.get("items") or [],
+        subtotal=float(receipt.get("subtotal") or 0),
+        discount_amount=float(receipt.get("discount_amount") or 0),
+        tax_amount=float(receipt.get("tax_amount") or 0),
+        grand_total=float(receipt.get("grand_total") or 0),
+        payment_method=receipt.get("payment_method"),
+        amount_tendered=receipt.get("amount_tendered"),
+        change_amount=receipt.get("change_amount"),
+        cash_amount=receipt.get("cash_amount"),
+        mobile_money_amount=receipt.get("mobile_money_amount"),
+        created_at=receipt.get("created_at"),
+        cashier_name=receipt.get("cashier_name"),
+        kpay_amount=receipt.get("kpay_amount"),
+        mmqr_amount=receipt.get("mmqr_amount"),
+        voucher_no=receipt.get("voucher_no"),
+    )
+    assert f"--- Order #{a['id']} ---" in text
+    assert f"--- Order #{b['id']} ---" in text
+    assert "Cashier: Daw Su" in text
+    assert f"Voucher: {body['voucher_no']}" in text
+
+
+def test_cashier_name_falls_back_to_username(client, db_session, auth_headers, seed_users):
+    table, item = _seed(db_session)
+    order = _submit(client, auth_headers("waiter"), table.id, item.id).json()
+    pay = client.put(
+        f"/api/orders/{order['id']}/checkout",
+        headers=auth_headers("cashier"),
+        json={"payment_method": "cash", "amount_tendered": 1000.0, "issue_receipt": False},
+    )
+    assert pay.status_code == 200, pay.text
+    assert pay.json()["cashier_name"]  # username fallback
+
+
+def test_tables_list_returns_all_open_orders_for_same_table(
+    client, db_session, auth_headers, seed_users
+):
+    table, item = _seed(db_session)
+    waiter = auth_headers("waiter")
+    first = _submit(client, waiter, table.id, item.id).json()["id"]
+    second = _submit(client, waiter, table.id, item.id).json()["id"]
+    rows = client.get("/api/orders/tables", headers=auth_headers("cashier"))
+    assert rows.status_code == 200, rows.text
+    ids = {o["id"] for o in rows.json() if o["table_id"] == table.id}
+    assert ids == {first, second}

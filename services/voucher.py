@@ -2,8 +2,8 @@
 
 A voucher is `YYYYMMDD-NNNN`: the Myanmar date of checkout plus a sequence that
 restarts at 1 every day. The next number is read from the orders that exist
-(MAX + 1); the unique index `ux_orders_voucher` stops two checkouts from taking
-the same number, and the checkout retries when that happens.
+(MAX + 1). SQLite writers use BEGIN IMMEDIATE so concurrent checkouts serialize;
+table settles may share one voucher across several Order IDs (non-unique index).
 """
 from __future__ import annotations
 
@@ -47,3 +47,20 @@ def assign_voucher(db: Session, order: Order, now_utc: datetime | None = None) -
     order.voucher_date = voucher_date
     order.voucher_seq = next_voucher_seq(db, voucher_date)
     return order.voucher_no  # type: ignore[return-value]
+
+
+def assign_shared_voucher(
+    db: Session, orders: list[Order], now_utc: datetime | None = None
+) -> str | None:
+    """Assign one voucher number to every order in a table settle."""
+    if not orders:
+        return None
+    primary = orders[0]
+    assign_voucher(db, primary, now_utc)
+    vd = primary.voucher_date
+    vs = primary.voucher_seq
+    for order in orders[1:]:
+        if order.voucher_no is None:
+            order.voucher_date = vd
+            order.voucher_seq = vs
+    return primary.voucher_no

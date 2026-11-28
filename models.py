@@ -187,8 +187,8 @@ class Order(Base):
     __table_args__ = (
         Index("ix_orders_table_status", "table_id", "status"),
         Index("ix_orders_status_created_at", "status", "created_at"),
-        # One voucher number per day (NULL rows = unpaid / pre-feature, never conflict).
-        Index("ux_orders_voucher", "voucher_date", "voucher_seq", unique=True),
+        # Voucher lookup. Not unique: table settle may share one voucher across Order IDs.
+        Index("ix_orders_voucher", "voucher_date", "voucher_seq"),
     )
 
     id = Column(Integer, primary_key=True, index=True)

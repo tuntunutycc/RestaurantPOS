@@ -43,7 +43,9 @@ def test_active_order_payloads_include_line_ids_for_cashier_cancel(client, db_se
         headers=auth_headers("cashier"),
     )
     assert by_table.status_code == 200, by_table.text
-    lines = by_table.json()["items"]
+    payload = by_table.json()
+    order_row = payload[0] if isinstance(payload, list) else payload
+    lines = order_row["items"]
     assert lines and lines[0].get("id") is not None
 
     details = client.get(

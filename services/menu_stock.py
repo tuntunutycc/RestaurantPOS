@@ -1,6 +1,12 @@
-"""Menu stock: decrement only at checkout (specs/feature-menu-stock)."""
+"""Menu stock: cart UI reserves locally; DB decrements at submit; no restore on cancel.
+
+See specs/feature-menu-stock.
+"""
 
 from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -12,24 +18,60 @@ def _line_status(oi: OrderItem) -> str:
     return str(getattr(oi, "item_status", getattr(oi, "status", "pending")) or "pending").strip().lower()
 
 
-def apply_checkout_stock(db: Session, order: Order) -> list[MenuItem]:
-    """Decrement tracked stock for non-cancelled lines of a paid checkout.
-
-    Raises ``HTTPException(400)`` when any tracked item would go below zero.
-    Returns menu items that reached 0 and were marked unavailable.
-    """
+def _aggregate_needed(lines: Iterable[Mapping[str, Any] | Any]) -> dict[int, int]:
     needed: dict[int, int] = {}
-    for oi in order.order_items or []:
-        if _line_status(oi) == "cancelled":
+    for line in lines:
+        if isinstance(line, Mapping):
+            mid = int(line.get("menu_item_id") or 0)
+            qty = int(line.get("quantity") or 0)
+        else:
+            mid = int(getattr(line, "menu_item_id", 0) or 0)
+            qty = int(getattr(line, "quantity", 0) or 0)
+        if mid < 1 or qty < 1:
             continue
-        qty = int(getattr(oi, "quantity", 1) or 1)
-        if qty < 1:
-            continue
-        mid = int(getattr(oi, "menu_item_id", 0) or 0)
-        if mid:
-            needed[mid] = needed.get(mid, 0) + qty
+        needed[mid] = needed.get(mid, 0) + qty
+    return needed
+
+
+def assert_stock_for_lines(db: Session, lines: Iterable[Mapping[str, Any] | Any]) -> None:
+    """Refuse order create/submit when tracked stock is insufficient (incl. 0)."""
+    needed = _aggregate_needed(lines)
     if not needed:
-        return []
+        return
+    items = (
+        db.query(MenuItem)
+        .filter(MenuItem.id.in_(list(needed.keys())))
+        .order_by(MenuItem.id)
+        .all()
+    )
+    by_id = {int(item.id): item for item in items}
+    shortages: list[str] = []
+    for mid, qty in needed.items():
+        item = by_id.get(mid)
+        if item is None or not bool(getattr(item, "track_stock", False)):
+            continue
+        stock = int(getattr(item, "stock_qty", 0) or 0)
+        if stock < qty:
+            shortages.append(f"{item.name} (need {qty}, have {stock})")
+    if shortages:
+        raise HTTPException(
+            status_code=400,
+            detail="Not enough stock to place order: " + "; ".join(shortages),
+        )
+
+
+def apply_submit_stock(
+    db: Session, lines: Iterable[Mapping[str, Any] | Any]
+) -> tuple[list[MenuItem], list[MenuItem]]:
+    """Decrement tracked stock for lines being submitted (same transaction as insert).
+
+    Call only after ``assert_stock_for_lines``.
+    Returns ``(touched, flipped_unavailable)``. Cancel after submit does **not**
+    restore stock.
+    """
+    needed = _aggregate_needed(lines)
+    if not needed:
+        return [], []
 
     items = (
         db.query(MenuItem)
@@ -49,19 +91,31 @@ def apply_checkout_stock(db: Session, order: Order) -> list[MenuItem]:
     if shortages:
         raise HTTPException(
             status_code=400,
-            detail="Not enough stock at checkout: " + "; ".join(shortages),
+            detail="Not enough stock to place order: " + "; ".join(shortages),
         )
 
+    touched: list[MenuItem] = []
     flipped: list[MenuItem] = []
     for mid, qty in needed.items():
         item = by_id.get(mid)
         if item is None or not bool(getattr(item, "track_stock", False)):
             continue
+        was_available = bool(getattr(item, "is_available", True))
         item.stock_qty = int(getattr(item, "stock_qty", 0) or 0) - qty
         if item.stock_qty <= 0:
             item.stock_qty = 0
-            if bool(getattr(item, "is_available", True)):
+            if was_available:
                 item.is_available = False
                 flipped.append(item)
+        touched.append(item)
     db.flush()
-    return flipped
+    return touched, flipped
+
+
+def apply_checkout_stock(db: Session, order: Order) -> list[MenuItem]:
+    """No-op at checkout — stock already decremented at submit.
+
+    Kept so older call sites / imports do not break; always returns [].
+    """
+    _ = db, order
+    return []

@@ -338,14 +338,17 @@ def test_combined_second_submit_prints_only_the_new_batch(
     printer.calls.clear()
 
     second = _submit(client, waiter, table.id, [(rice.id, 2), (mohinga.id, 1)]).json()
-    assert second["id"] == first["id"]
+    # Dine-in: each submit is a new Order ID; kitchen slip is Order # with batch 1.
+    assert second["id"] != first["id"]
     (call,) = printer.calls
-    assert call["ticket"]["batch_number"] == 2
+    assert call["ticket"]["batch_number"] == 1
+    assert call["ticket"]["order_id"] == second["id"]
     assert [(i["item_name"], i["quantity"]) for i in call["ticket"]["items"]] == [
         (rice.name, 2),
         (mohinga.name, 1),
     ]
-    assert len(_jobs(db_session, first["id"])) == 2
+    assert len(_jobs(db_session, first["id"])) == 1
+    assert len(_jobs(db_session, second["id"])) == 1
 
 
 # —— what is printed ——

@@ -22,7 +22,7 @@ from services.order_history import (
 )
 from services.item_names import order_line_display_name
 from services.menu_links import resolve_linked_modifier
-from services.voucher import MAX_VOUCHER_ATTEMPTS, assign_voucher
+from services.voucher import MAX_VOUCHER_ATTEMPTS, assign_shared_voucher, assign_voucher
 from services.printing.health import check_route_health, warning_for_offline_routes
 from services.printing.routes import resolve_printer_route
 from services.printing.print_log import get_print_logger
@@ -45,6 +45,7 @@ from schemas import (
     MenuItemResponse,
     OrderCheckoutRequest,
     OrderCheckoutResponse,
+    TableCheckoutResponse,
     OrderCreateResponse,
     OrderCreate,
     OrderDetailsResponse,
@@ -266,6 +267,43 @@ def _round_money(value) -> float:
         return round(float(value or 0.0), 2)
     except Exception:
         return 0.0
+
+
+def _active_order_items(order: Order) -> list[OrderItem]:
+    return [
+        oi
+        for oi in (order.order_items or [])
+        if _normalized_item_status_value(getattr(oi, "item_status", None)) != "cancelled"
+    ]
+
+
+def _active_lines_subtotal(order: Order) -> float:
+    return _round_money(
+        sum(float(getattr(i, "subtotal", 0.0) or 0.0) for i in _active_order_items(order))
+    )
+
+
+def _receipt_item_dict(oi: OrderItem) -> dict[str, Any]:
+    qty = int(getattr(oi, "quantity", 1) or 1)
+    if qty < 1:
+        qty = 1
+    line_sub = float(getattr(oi, "subtotal", 0.0) or 0.0)
+    unit_tax = float(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
+    snap_name = (getattr(oi, "menu_item_name_at_sale", None) or "").strip()
+    live_name = getattr(getattr(oi, "menu_item", None), "name", None)
+    return {
+        "order_id": int(getattr(oi, "order_id", 0) or 0) or None,
+        "name": snap_name or live_name or DELETED_ITEM_LABEL,
+        "quantity": qty,
+        "subtotal": line_sub,
+        "unit_tax_at_sale": unit_tax,
+        "line_amount_pre_tax": _round_money(max(line_sub - (unit_tax * qty), 0.0)),
+        "selected_modifiers": list(getattr(oi, "selected_modifiers", None) or []),
+        "is_takeaway": bool(getattr(oi, "is_takeaway", False)),
+        "note": (
+            getattr(oi, "note", None) or getattr(oi, "special_instructions", None)
+        ),
+    }
 
 
 def _resolve_checkout_payment(body: OrderCheckoutRequest, final_total: float) -> dict:
@@ -560,6 +598,26 @@ async def _broadcast_table_status_changed(request: Request, table: Table) -> Non
         await manager.broadcast("table_grid_updated", {"refresh": True})
 
 
+def _stock_touch_payloads(touched: list, flipped: list) -> list[tuple[dict, bool]]:
+    """Serialize stock updates before commit (session may expire after)."""
+    flipped_ids = {int(i.id) for i in flipped}
+    out: list[tuple[dict, bool]] = []
+    for item in touched:
+        payload = MenuItemResponse.model_validate(item).model_dump(mode="json")
+        out.append((payload, int(item.id) in flipped_ids))
+    return out
+
+
+async def _broadcast_stock_payloads(manager, payloads: list[tuple[dict, bool]]) -> None:
+    """Push updated stock_qty (and sold-out flips) to Waiter/Counter clients."""
+    if not manager or not payloads:
+        return
+    for payload, flipped in payloads:
+        await manager.broadcast("menu_item_updated", payload)
+        if flipped:
+            await manager.broadcast("menu_item_availability_toggled", payload)
+
+
 async def _broadcast_order_cancelled(
     request: Request,
     order: Order,
@@ -627,7 +685,6 @@ async def create_order(
 
     table = None
     table_number = None
-    existing = None
     if normalized_order_type == "dine_in":
         if order_data.table_id is None:
             raise HTTPException(status_code=400, detail="table_id is required for dine_in orders")
@@ -635,100 +692,11 @@ async def create_order(
         if not table:
             raise HTTPException(status_code=404, detail=f"Table id {order_data.table_id} not found")
         table_number = _table_number_from_table(table)
-        existing = (
-            db.query(Order)
-            .filter(
-                Order.table_id == table.id,
-                Order.status.in_(OPEN_ORDER_STATUSES),
-            )
-            .first()
-        )
 
-    if existing is not None:
-        # Append to existing order (same as submit add-on)
-        existing_total = float(existing.total_amount)
-        added_items_detail = []
-        for line in order_data.items:
-            menu_item = (
-                db.query(MenuItem)
-                .filter(MenuItem.id == line.menu_item_id, MenuItem.is_deleted.is_(False))
-                .first()
-            )
-            if not menu_item:
-                raise HTTPException(status_code=404, detail=f"Menu item with id {line.menu_item_id} not found")
-            if not bool(getattr(menu_item, "is_available", True)):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"'{menu_item.name}' is sold out.",
-                )
-            if line.quantity < 1:
-                raise HTTPException(status_code=400, detail=f"Quantity for {menu_item.name} must be at least 1")
-            selected_modifiers = _selected_modifiers_payload(line.selected_modifiers, menu_item, db)
-            is_takeaway = bool(getattr(line, "is_takeaway", False))
-            base_price, unit_discount, unit_tax, subtotal = _calculate_order_line_pricing(
-                menu_item,
-                is_takeaway=is_takeaway,
-                quantity=line.quantity,
-                selected_modifiers=selected_modifiers,
-            )
-            note_value = (line.note or line.special_instructions or "").strip() or None
-            existing_total = _round_money(existing_total + subtotal)
-            order_line = OrderItem(
-                order_id=existing.id,
-                menu_item_id=line.menu_item_id,
-                quantity=line.quantity,
-                subtotal=subtotal,
-                batch_status="pending",
-                created_by_id=current_user.id,
-                selected_modifiers=selected_modifiers,
-                note=note_value,
-                special_instructions=note_value,
-                menu_item_name_at_sale=menu_item.name,
-                unit_price_at_sale=base_price,
-                unit_discount_at_sale=unit_discount,
-                unit_tax_at_sale=unit_tax,
-                category_name_at_sale=getattr(getattr(menu_item, "category", None), "name", None),
-                is_takeaway=is_takeaway,
-            )
-            db.add(order_line)
-            db.flush()
-            added_items_detail.append(
-                OrderItemDetail(
-                    id=order_line.id,
-                    menu_item_name=menu_item.name,
-                    quantity=line.quantity,
-                    subtotal=subtotal,
-                    unit_price_at_sale=base_price,
-                    unit_discount_at_sale=unit_discount,
-                    unit_tax_at_sale=unit_tax,
-                    menu_item_image_url=getattr(menu_item, "image_url", None),
-                    waiter_name=current_user.username,
-                    selected_modifiers=selected_modifiers,
-                    note=note_value,
-                    special_instructions=note_value,
-                    is_takeaway=is_takeaway,
-                )
-            )
-        existing.total_amount = _round_money(existing_total)
-        previous_status = table.status if table else None
-        if table:
-            table.status = "occupied"
-        db.commit()
-        db.refresh(existing)
-        manager = getattr(request.app.state, "ws_manager", None)
-        if manager:
-            await manager.broadcast(
-                "order_updated",
-                {"table_id": table.id if table else None, "added_items": [d.model_dump(mode="json") for d in added_items_detail]},
-            )
-        if table and previous_status != table.status:
-            await _broadcast_table_status_changed(request, table)
-        return {
-            "id": existing.id,
-            "table_number": existing.table_number,
-            "status": existing.status,
-            "total_amount": existing.total_amount,
-        }
+    # Dine-in always opens a new Order ID (no append/batch). Stock gate before insert.
+    from services.menu_stock import apply_submit_stock, assert_stock_for_lines
+
+    assert_stock_for_lines(db, order_data.items)
 
     total_amount = 0.0
     order_items_data = []
@@ -774,6 +742,9 @@ async def create_order(
             }
         )
 
+    # Decrement after sold-out validation so a 0→unavailable flip does not block this submit.
+    stock_touched, stock_flipped = apply_submit_stock(db, order_data.items)
+
     db_order = Order(
         table_id=table.id if table else None,
         table_number=table_number,
@@ -792,6 +763,7 @@ async def create_order(
                 menu_item_id=item_data["menu_item_id"],
                 quantity=item_data["quantity"],
                 subtotal=_round_money(item_data["subtotal"]),
+                batch_number=1,
                 batch_status="pending",
                 created_by_id=current_user.id,
                 selected_modifiers=item_data["selected_modifiers"],
@@ -808,6 +780,7 @@ async def create_order(
     previous_status = table.status if table else None
     if table:
         table.status = "occupied"
+    stock_payloads = _stock_touch_payloads(stock_touched, stock_flipped)
     db.commit()
     db.refresh(db_order)
     if table and previous_status != table.status:
@@ -826,6 +799,7 @@ async def create_order(
     manager = getattr(request.app.state, "ws_manager", None)
     if manager:
         await manager.broadcast("order_created", payload.model_dump(mode="json"))
+        await _broadcast_stock_payloads(manager, stock_payloads)
     return {
         "id": db_order.id,
         "table_number": db_order.table_number,
@@ -904,12 +878,12 @@ def list_active_takeaways(
 # Statuses that mean "this table has an order ready for checkout" (Cashier view)
 CHECKOUT_ORDER_STATUSES = ("open", "dining", "completed", "pending")
 
-# Priority for "canonical" order per table: open/dining is the live tab we append to (has all items)
+# Prefer newest open order when a single "active" order is still requested.
 _STATUS_PRIORITY = {"open": 0, "dining": 1, "completed": 2, "pending": 3}
 
 
 def _canonical_order_for_table(orders):
-    """Pick the single order that represents this table's full tab (all items). Prefer open/dining."""
+    """Newest open/dining order for compatibility with callers that expect one row."""
     if not orders:
         return None
     return min(
@@ -918,15 +892,43 @@ def _canonical_order_for_table(orders):
     )
 
 
+def _load_open_orders_for_table(db: Session, table_id: int) -> list[Order]:
+    return (
+        db.query(Order)
+        .options(
+            joinedload(Order.created_by),
+            joinedload(Order.table),
+            joinedload(Order.order_items).joinedload(OrderItem.menu_item),
+            joinedload(Order.order_items).joinedload(OrderItem.created_by),
+        )
+        .filter(
+            Order.table_id == table_id,
+            Order.status.in_(CHECKOUT_ORDER_STATUSES),
+        )
+        .order_by(Order.id.asc())
+        .all()
+    )
+
+
+def _table_has_other_open_orders(db: Session, table_id: int, exclude_order_ids: set[int]) -> bool:
+    q = (
+        db.query(Order.id)
+        .filter(
+            Order.table_id == table_id,
+            Order.status.in_(OPEN_ORDER_STATUSES),
+        )
+    )
+    if exclude_order_ids:
+        q = q.filter(~Order.id.in_(list(exclude_order_ids)))
+    return q.first() is not None
+
+
 @router.get("/orders/tables", response_model=list[OrderResponseDetail])
 def list_orders_by_table(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(POS_ORDER_ROLES)),
 ):
-    """
-    List one order per table (the canonical order for checkout). Cashier uses this so each
-    table appears once with the order that has ALL items (initial + add-ons) and grand total.
-    """
+    """List every unpaid dine-in order (multiple Order IDs per table allowed)."""
     q = (
         db.query(Order)
         .options(
@@ -935,49 +937,43 @@ def list_orders_by_table(
             joinedload(Order.order_items).joinedload(OrderItem.created_by),
         )
         .filter(Order.status.in_(CHECKOUT_ORDER_STATUSES))
-        .order_by(Order.table_number, Order.id)
+        .order_by(Order.table_id, Order.id)
     )
     orders = q.all()
-    by_table = {}
-    for o in orders:
-        table_key = o.table_id if getattr(o, "table_id", None) is not None else o.table_number
-        if table_key is None:
-            # Takeaway / walk-in order: it has no table. Listed by /orders/active-takeaways.
-            continue
-        by_table.setdefault(table_key, []).append(o)
-    canonical = [_canonical_order_for_table(ords) for ords in by_table.values()]
-    canonical = [o for o in canonical if o is not None]
-    canonical.sort(key=lambda o: o.table_id if getattr(o, "table_id", None) is not None else o.table_number)
-    return [OrderResponseDetail.model_validate(o) for o in canonical]
+    return [
+        OrderResponseDetail.model_validate(o)
+        for o in orders
+        if getattr(o, "table_id", None) is not None
+    ]
 
 
-@router.get("/orders/active-by-table/{table_id}", response_model=OrderResponseDetail)
+@router.get("/orders/active-by-table/{table_id}", response_model=list[OrderResponseDetail])
 def get_active_order_by_table(
     table_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(POS_ORDER_ROLES)),
 ):
-    """
-    Get the single canonical order for a table (all items + grand total). Prefers the
-    order with status open/dining (the one we append add-ons to), then completed, then pending.
-    """
-    q = (
-        db.query(Order)
-        .options(
-            joinedload(Order.created_by),
-            joinedload(Order.order_items).joinedload(OrderItem.menu_item),
-            joinedload(Order.order_items).joinedload(OrderItem.created_by),
+    """All unpaid open orders for a table (each submit = its own Order ID)."""
+    orders = _load_open_orders_for_table(db, table_id)
+    if not orders:
+        # Legacy clients sometimes matched table_number == table_id
+        orders = (
+            db.query(Order)
+            .options(
+                joinedload(Order.created_by),
+                joinedload(Order.order_items).joinedload(OrderItem.menu_item),
+                joinedload(Order.order_items).joinedload(OrderItem.created_by),
+            )
+            .filter(
+                Order.table_number == table_id,
+                Order.status.in_(CHECKOUT_ORDER_STATUSES),
+            )
+            .order_by(Order.id.asc())
+            .all()
         )
-        .filter(
-            (Order.table_id == table_id) | (Order.table_number == table_id),
-            Order.status.in_(CHECKOUT_ORDER_STATUSES),
-        )
-    )
-    orders = q.all()
-    order = _canonical_order_for_table(orders)
-    if not order:
+    if not orders:
         raise HTTPException(status_code=404, detail=f"No order found for table {table_id}")
-    return OrderResponseDetail.model_validate(order)
+    return [OrderResponseDetail.model_validate(o) for o in orders]
 
 
 class OrderStatusUpdate(BaseModel):
@@ -1350,13 +1346,19 @@ async def update_order_item_status(
             status_code=400,
             detail=f"Invalid status '{body.status}'. Allowed: pending, cooking, served, cancelled",
         )
+    order_status = str(getattr(order, "status", "") or "").strip().lower()
     if normalized_status == "cancelled":
         _require_order_cancel_role(current_user)
+        # Spec: item cancel is for active unpaid orders only (money already settled otherwise).
+        if order_status in ("paid", "cancelled"):
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot cancel items on a paid or cancelled order",
+            )
         _stamp_line_cancelled(oi, current_user)
     else:
         oi.item_status = normalized_status
     # Paid orders store tax-inclusive totals from checkout; never overwrite with pre-tax recalculation.
-    order_status = str(getattr(order, "status", "") or "").strip().lower()
     if order_status != "paid":
         order.total_amount = _recalculate_order_total_excluding_cancelled(order)
 
@@ -1429,13 +1431,10 @@ async def submit_order(
 ):
     """
     Submit order endpoint supporting:
-    - dine_in (table-centric batching)
-    - takeaway (no table required)
+    - dine_in: always a **new** Order ID (same table may have many unpaid orders; no batches)
+    - takeaway: new order, or append when ``order_id`` is set
 
-    - If no open/dining Order for this table: create new Order and add items as batch_number = 1.
-    - If open/dining Order exists: append items as a NEW batch (batch_number = max+1).
-    - Always updates Order.total_amount.
-    - Emits WebSocket event `new_order_batch` with only the new batch items, table_number and batch_number.
+    Emits WebSocket ``new_order_batch`` with the new lines (batch_number always 1 for dine-in).
     """
     if not body.items:
         raise HTTPException(status_code=400, detail="Order must have at least one item")
@@ -1446,7 +1445,7 @@ async def submit_order(
     if body.order_id is not None and normalized_order_type != "takeaway":
         raise HTTPException(status_code=400, detail="order_id is only valid for takeaway append")
 
-    # Serialize table-order appends / checkout-adjacent writes on SQLite.
+    # Serialize table-order / checkout-adjacent writes on SQLite.
     from services.sqlite_lock import begin_immediate
 
     begin_immediate(db)
@@ -1462,15 +1461,8 @@ async def submit_order(
         if not table:
             raise HTTPException(status_code=404, detail=f"Table id {body.table_id} not found")
         table_number = _table_number_from_table(table)
-        # Find existing open/dining order (current dining session)
-        order = (
-            db.query(Order)
-            .filter(
-                Order.table_id == table.id,
-                Order.status.in_(OPEN_ORDER_STATUSES),
-            )
-            .first()
-        )
+        # Never append: each dine-in submit gets a fresh Order ID.
+        order = None
     elif body.order_id is not None:
         order = (
             db.query(Order)
@@ -1490,8 +1482,11 @@ async def submit_order(
 
     is_new_order = order is None
 
-    # Validate every line (incl. linked sold-out add-ons → 400) BEFORE creating/flushing
-    # a new Order, so a refused submit never leaves an empty orphan order.
+    # Stock gate before insert; decrement after sold-out checks (same transaction).
+    from services.menu_stock import apply_submit_stock, assert_stock_for_lines
+
+    assert_stock_for_lines(db, body.items)
+
     prepared_lines: list[dict[str, Any]] = []
     batch_total = 0.0
     for line in body.items:
@@ -1536,8 +1531,10 @@ async def submit_order(
             }
         )
 
+    # Decrement after sold-out validation so a 0→unavailable flip does not block this submit.
+    stock_touched, stock_flipped = apply_submit_stock(db, body.items)
+
     if order is None:
-        # No open order yet: start a new order, first batch = 1
         order = Order(
             table_id=table.id if table else None,
             table_number=table_number,
@@ -1551,7 +1548,7 @@ async def submit_order(
         db.flush()
         new_batch_number = 1
     else:
-        # Existing open/dining order: next batch_number = max(existing) + 1
+        # Takeaway append only: keep batch_number bump for slip grouping compat.
         current_max_batch = (
             db.query(func.max(OrderItem.batch_number))
             .filter(OrderItem.order_id == order.id)
@@ -1632,6 +1629,7 @@ async def submit_order(
     previous_status = table.status if table else None
     if table:
         table.status = "occupied"
+    stock_payloads = _stock_touch_payloads(stock_touched, stock_flipped)
     db.commit()
     db.refresh(order)
 
@@ -1663,6 +1661,8 @@ async def submit_order(
         )
     if table and previous_status != table.status:
         await _broadcast_table_status_changed(request, table)
+    if manager:
+        await _broadcast_stock_payloads(manager, stock_payloads)
 
     # Order is already saved. Kitchen slips are recorded and queued per printer
     # (specs/feature-print-queue); the request does not wait for the printer.
@@ -1851,11 +1851,14 @@ async def checkout_order(
         order.tax_amount = _round_money(tax_amount)
         order.status = "paid"
         order.checked_out_by_id = current_user.id
-        order.cashier_name = body.cashier_name
-        if table:
+        order.cashier_name = (body.cashier_name or "").strip() or current_user.username
+        if table and not _table_has_other_open_orders(db, int(table.id), {int(order.id)}):
             table.status = "available"
-        assign_voucher(db, order)
         try:
+            # Clear so a retry after clash re-picks the next sequence.
+            order.voucher_date = None
+            order.voucher_seq = None
+            assign_voucher(db, order)
             from services.menu_stock import apply_checkout_stock
 
             stock_flipped = apply_checkout_stock(db, order)
@@ -1866,8 +1869,11 @@ async def checkout_order(
             raise
         except IntegrityError as exc:
             db.rollback()
-            if "voucher" not in str(getattr(exc, "orig", exc)).lower():
+            detail = f"{getattr(exc, 'orig', '')} {exc}".lower()
+            if "voucher" not in detail:
                 raise
+            order.voucher_date = None
+            order.voucher_seq = None
             if attempt == MAX_VOUCHER_ATTEMPTS:
                 logger.error("Voucher number clash on order %s after %s attempts", order_id, attempt)
                 raise HTTPException(
@@ -1914,39 +1920,7 @@ async def checkout_order(
     warning: str | None = None
     if body.issue_receipt:
         try:
-            active_items = [
-                oi
-                for oi in (order.order_items or [])
-                if _normalized_item_status_value(getattr(oi, "item_status", None)) != "cancelled"
-            ]
-            receipt_items = []
-            for oi in active_items:
-                qty = int(getattr(oi, "quantity", 1) or 1)
-                if qty < 1:
-                    qty = 1
-                line_sub = float(getattr(oi, "subtotal", 0.0) or 0.0)
-                unit_tax = float(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
-                snap_name = (getattr(oi, "menu_item_name_at_sale", None) or "").strip()
-                live_name = getattr(getattr(oi, "menu_item", None), "name", None)
-                receipt_items.append(
-                    {
-                        "name": snap_name or live_name or DELETED_ITEM_LABEL,
-                        "quantity": qty,
-                        "subtotal": line_sub,
-                        "unit_tax_at_sale": unit_tax,
-                        "line_amount_pre_tax": _round_money(
-                            max(line_sub - (unit_tax * qty), 0.0)
-                        ),
-                        "selected_modifiers": list(
-                            getattr(oi, "selected_modifiers", None) or []
-                        ),
-                        "is_takeaway": bool(getattr(oi, "is_takeaway", False)),
-                        "note": (
-                            getattr(oi, "note", None)
-                            or getattr(oi, "special_instructions", None)
-                        ),
-                    }
-                )
+            receipt_items = [_receipt_item_dict(oi) for oi in _active_order_items(order)]
             order_type = (getattr(order, "order_type", None) or "dine_in").strip().lower()
             if order_type == "takeaway":
                 customer = (getattr(order, "customer_name", None) or "").strip()
@@ -2008,6 +1982,289 @@ async def checkout_order(
             warning = f"Receipt was not printed: {reason}"
 
     return OrderCheckoutResponse(**detail.model_dump(), warning=warning)
+
+
+@router.post(
+    "/orders/checkout-by-table/{table_id}",
+    response_model=TableCheckoutResponse,
+)
+@router.put(
+    "/orders/checkout-by-table/{table_id}",
+    response_model=TableCheckoutResponse,
+)
+async def checkout_orders_by_table(
+    request: Request,
+    table_id: int,
+    body: OrderCheckoutRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(CHECKOUT_ROLES)),
+):
+    """Pay every unpaid order on a table under one voucher and one receipt."""
+    from services.sqlite_lock import begin_immediate
+
+    begin_immediate(db)
+    table = db.query(Table).filter(Table.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="Table not found")
+
+    orders = _load_open_orders_for_table(db, table_id)
+    if not orders:
+        raise HTTPException(status_code=404, detail=f"No unpaid orders for table {table_id}")
+
+    for order in orders:
+        status = str(getattr(order, "status", "") or "").strip().lower()
+        if status == "paid":
+            raise HTTPException(status_code=400, detail=f"Order {order.id} is already paid")
+        if status == "cancelled":
+            raise HTTPException(
+                status_code=400, detail=f"Cannot checkout cancelled order {order.id}"
+            )
+
+    if body.issue_receipt and body.printer_id is not None:
+        from models import Printer
+        from services.printing.settings import seed_default_printers
+
+        seed_default_printers(db)
+        selected = (
+            db.query(Printer)
+            .filter(
+                Printer.id == body.printer_id,
+                Printer.role == "cashier",
+                Printer.is_active.is_(True),
+            )
+            .first()
+        )
+        if selected is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or inactive cashier printer",
+            )
+
+    own_subtotals = {int(o.id): _active_lines_subtotal(o) for o in orders}
+    combined_subtotal = _round_money(sum(own_subtotals.values()))
+    normalized_discount_type = (body.discount_type or "").strip().lower() or None
+    discount_value = float(body.discount_value or 0.0)
+    if discount_value < 0:
+        raise HTTPException(status_code=400, detail="discount_value cannot be negative")
+    if normalized_discount_type not in (None, "percentage", "amount"):
+        raise HTTPException(status_code=400, detail="discount_type must be 'percentage' or 'amount'")
+
+    discount_amount = 0.0
+    if normalized_discount_type == "percentage" and discount_value > 0:
+        discount_amount = combined_subtotal * (discount_value / 100.0)
+    elif normalized_discount_type == "amount" and discount_value > 0:
+        discount_amount = discount_value
+    discount_amount = _round_money(discount_amount)
+
+    tax_amount = _round_money(sum(_order_lines_tax_total(o) for o in orders))
+    final_total = _round_money(max(combined_subtotal - discount_amount, 0.0))
+    payment = _resolve_checkout_payment(body, final_total)
+    tendered = payment["amount_tendered"]
+    change = payment["change_amount"]
+    cashier_label = (body.cashier_name or "").strip() or current_user.username
+
+    # Allocate discount proportionally so sum(order.total_amount) == final_total.
+    allocated: dict[int, float] = {}
+    remaining_discount = discount_amount
+    for idx, order in enumerate(orders):
+        oid = int(order.id)
+        own = own_subtotals[oid]
+        if idx == len(orders) - 1:
+            share = remaining_discount
+        elif combined_subtotal > 0:
+            share = _round_money(discount_amount * (own / combined_subtotal))
+            remaining_discount = _round_money(remaining_discount - share)
+        else:
+            share = 0.0
+        allocated[oid] = share
+
+    stock_flipped: list = []
+    previous_status = table.status
+    for attempt in range(1, MAX_VOUCHER_ATTEMPTS + 1):
+        stock_flipped = []
+        for idx, order in enumerate(orders):
+            oid = int(order.id)
+            own = own_subtotals[oid]
+            share = allocated[oid]
+            order.total_amount = _round_money(max(own - share, 0.0))
+            if share > 0:
+                order.discount_type = "amount"
+                order.discount_value = share
+            else:
+                order.discount_type = None
+                order.discount_value = 0.0
+            order.payment_method = payment["payment_method"]
+            # Payment cash/mobile totals live on the first order only.
+            if idx == 0:
+                order.cash_amount = payment["cash_amount"]
+                order.kpay_amount = payment["kpay_amount"]
+                order.mmqr_amount = payment["mmqr_amount"]
+                order.mobile_money_amount = payment["mobile_money_amount"]
+                order.amount_tendered = _round_money(tendered)
+                order.change_amount = _round_money(change)
+            else:
+                order.cash_amount = 0.0
+                order.kpay_amount = 0.0
+                order.mmqr_amount = 0.0
+                order.mobile_money_amount = 0.0
+                order.amount_tendered = 0.0
+                order.change_amount = 0.0
+            order.tax_amount = _round_money(_order_lines_tax_total(order))
+            order.status = "paid"
+            order.checked_out_by_id = current_user.id
+            order.cashier_name = cashier_label
+
+        for order in orders:
+            order.voucher_date = None
+            order.voucher_seq = None
+        assign_shared_voucher(db, orders)
+        table.status = "available"
+        try:
+            from services.menu_stock import apply_checkout_stock
+
+            for order in orders:
+                stock_flipped.extend(apply_checkout_stock(db, order))
+            db.commit()
+            break
+        except HTTPException:
+            db.rollback()
+            raise
+        except IntegrityError as exc:
+            db.rollback()
+            detail = f"{getattr(exc, 'orig', '')} {exc}".lower()
+            if "voucher" not in detail:
+                raise
+            for order in orders:
+                order.voucher_date = None
+                order.voucher_seq = None
+            if attempt == MAX_VOUCHER_ATTEMPTS:
+                logger.error(
+                    "Voucher number clash on table %s after %s attempts", table_id, attempt
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="Could not issue a voucher number, please try the payment again",
+                ) from exc
+
+    order_ids = [int(o.id) for o in orders]
+    refreshed = (
+        db.query(Order)
+        .options(
+            joinedload(Order.created_by),
+            joinedload(Order.table),
+            joinedload(Order.order_items).joinedload(OrderItem.menu_item),
+            joinedload(Order.order_items).joinedload(OrderItem.created_by),
+        )
+        .filter(Order.id.in_(order_ids))
+        .order_by(Order.id.asc())
+        .all()
+    )
+    if previous_status != table.status:
+        await _broadcast_table_status_changed(request, table)
+    manager = getattr(request.app.state, "ws_manager", None)
+    if manager:
+        for order in refreshed:
+            payload = {
+                "order_id": order.id,
+                "order_type": (order.order_type or "dine_in"),
+                "status": order.status,
+                "table_id": order.table_id,
+            }
+            await manager.broadcast(
+                "order_updated",
+                {"id": order.id, "status": order.status, "table_id": order.table_id},
+            )
+            await manager.broadcast("order_completed", payload)
+        for item in stock_flipped:
+            await manager.broadcast(
+                "menu_item_availability_toggled",
+                MenuItemResponse.model_validate(item).model_dump(mode="json"),
+            )
+
+    details = [OrderResponseDetail.model_validate(o) for o in refreshed]
+    voucher_no = refreshed[0].voucher_no if refreshed else None
+    warning: str | None = None
+    if body.issue_receipt and refreshed:
+        try:
+            receipt_items: list[dict[str, Any]] = []
+            receipt_subtotal = 0.0
+            receipt_item_discount = 0.0
+            receipt_tax = 0.0
+            waiters: list[str] = []
+            for order, detail in zip(refreshed, details):
+                for oi in _active_order_items(order):
+                    receipt_items.append(_receipt_item_dict(oi))
+                money = _order_price_breakdown(order)
+                receipt_subtotal = _round_money(
+                    receipt_subtotal + money["breakdown_subtotal"]
+                )
+                receipt_item_discount = _round_money(
+                    receipt_item_discount + money["breakdown_discount_total"]
+                )
+                receipt_tax = _round_money(receipt_tax + money["breakdown_tax_total"])
+                if detail.waiter_name and detail.waiter_name not in waiters:
+                    waiters.append(detail.waiter_name)
+            table_name = getattr(table, "name_or_number", None)
+            location_label = (
+                str(table_name) if table_name is not None else f"Table #{table_id}"
+            )
+            from services.slip_time import format_slip_datetime
+
+            created_at_str = format_slip_datetime(getattr(refreshed[0], "created_at", None))
+            receipt_job = create_receipt_job(
+                db,
+                order_id=refreshed[0].id,
+                printer_id=body.printer_id,
+                receipt={
+                    "order_id": refreshed[0].id,
+                    "served_by": ", ".join(waiters) if waiters else None,
+                    "cashier_name": cashier_label,
+                    "location_label": location_label,
+                    "items": receipt_items,
+                    "subtotal": receipt_subtotal,
+                    "discount_amount": _round_money(
+                        receipt_item_discount + discount_amount
+                    ),
+                    "tax_amount": receipt_tax,
+                    "grand_total": _round_money(final_total),
+                    "payment_method": payment["payment_method"],
+                    "amount_tendered": _round_money(tendered),
+                    "change_amount": _round_money(change),
+                    "cash_amount": payment["cash_amount"],
+                    "kpay_amount": payment["kpay_amount"],
+                    "mmqr_amount": payment["mmqr_amount"],
+                    "mobile_money_amount": payment["mobile_money_amount"],
+                    "voucher_no": voucher_no,
+                    "created_at": created_at_str,
+                },
+            )
+            db.commit()
+            await enqueue_print_jobs(db, [receipt_job.id])
+        except Exception as exc:
+            db.rollback()
+            reason = str(exc).strip() or exc.__class__.__name__
+            logger.exception(
+                "Cashier receipt could not be queued for table %s", table_id
+            )
+            get_print_logger().error(
+                "Cashier receipt could not be queued table_id=%s printer_id=%s: %s",
+                table_id,
+                body.printer_id,
+                reason,
+            )
+            warning = f"Receipt was not printed: {reason}"
+
+    return TableCheckoutResponse(
+        table_id=table_id,
+        voucher_no=voucher_no,
+        order_ids=order_ids,
+        orders=details,
+        total_amount=_round_money(final_total),
+        change_amount=_round_money(change),
+        amount_tendered=_round_money(tendered),
+        tax_amount=_round_money(tax_amount),
+        warning=warning,
+    )
 
 
 def _can_print_receipts(user: User) -> bool:

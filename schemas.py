@@ -1118,6 +1118,20 @@ class OrderCheckoutResponse(OrderResponseDetail):
     warning: str | None = None
 
 
+class TableCheckoutResponse(BaseModel):
+    """Settle all unpaid orders on a table under one voucher / receipt."""
+
+    table_id: int
+    voucher_no: str | None = None
+    order_ids: list[int]
+    orders: list[OrderResponseDetail]
+    total_amount: float
+    change_amount: float | None = None
+    amount_tendered: float | None = None
+    tax_amount: float = 0.0
+    warning: str | None = None
+
+
 class PrintJobResponse(BaseModel):
     """One queued slip. Also the payload of WebSocket event `print_job_updated`."""
 

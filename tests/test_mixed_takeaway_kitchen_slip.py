@@ -161,9 +161,9 @@ def test_later_batch_on_same_table_keeps_flags(client, db_session, auth_headers,
     first = _submit(client, auth_headers, table, [(dine, 1, False, [], None)])
     slip_texts.clear()
     second = _submit(client, auth_headers, table, [(pack, 1, True, [], None), (dine, 1, False, [], None)])
-    assert second["id"] == first["id"]
+    assert second["id"] != first["id"]
     text = slip_texts[0][1]
-    assert "Batch: #2" in text
+    assert f"Order: #{second['id']}" in text or "Batch: #1" in text
     assert _line_of(text, pack.name).strip() == f"1x {pack.name} {MARK}"
     assert MARK not in _line_of(text, dine.name)
 
@@ -205,7 +205,9 @@ def test_table_details_receipt_and_history_keep_the_flag_per_line(client, db_ses
 
     active = client.get(f"/api/orders/active-by-table/{table.id}", headers=auth_headers("waiter"))
     assert active.status_code == 200, active.text
-    flags = {i["menu_item_name"]: i["is_takeaway"] for i in active.json()["items"]}
+    active_body = active.json()
+    order_row = active_body[0] if isinstance(active_body, list) else active_body
+    flags = {i["menu_item_name"]: i["is_takeaway"] for i in order_row["items"]}
     assert flags == {dine.name: False, pack.name: True, pack2.name: True}
 
     paid = client.put(

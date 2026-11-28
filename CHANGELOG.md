@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-11-28 — Concurrent waiter load test + SQLite WAL
+
+### Summary
+Added `scripts/load_test_waiters.py` (10 waiters × 3 full order lifecycles via httpx/asyncio) with `--isolated` (temp SQLite, ephemeral port, mocked ESC/POS) and `--url` modes. SQLite engine now enables WAL + `busy_timeout` to harden concurrent writes.
+
+### Changed
+- `scripts/load_test_waiters.py` — PIN login, menu/tables, dine-in + takeaway append, cash/kpay/mmqr checkout metrics
+- `database.py` — SQLite WAL, `busy_timeout=8000`, connect `timeout=30`
+
+## 2026-11-28 — Block item cancel on paid orders + military-grade suite
+
+### Summary
+Canceling a line on a `paid` (or already `cancelled`) order is rejected with `400` — matches unpaid-only cancel spec and protects settled money. Added `tests/test_military_grade.py` (mocked printers, isolated DB).
+
+### Changed
+- `routers/orders.py` — `PUT .../items/{id}/status` cancel guard
+- `tests/test_military_grade.py`
+
+## 2026-11-28 — Stock held in cart UI; DB decrement at submit
+
+### Summary
+Waiter cart shows stock left after draft lines (add ↓ / remove ↑). Submit commits the decrement to the DB. Checkout no longer decrements. Cashier cancel after submit does not restock (manual PATCH if kitchen allows). Cashier may still set `stock_qty`.
+
+### Changed
+- `apply_submit_stock` on create/submit; `apply_checkout_stock` no-op
+- Waiter menu badge = `stock_qty − cart`; i18n / Counter hint updated
+- Specs `feature-menu-stock`; `tests/test_menu_stock.py`
+
+## 2026-11-28 — Stock submit gate + Order-ID table vouchers
+
+### Summary
+Tracked stock is refused at order submit when qty is short (still decremented only at checkout; qty 0 disables the item). Dine-in no longer batches onto one open order — each waiter submit gets a new Order ID. Cashiers settle a table with one payment / shared voucher; the receipt groups by Order # and prints Cashier.
+
+### Changed
+- `services/menu_stock.assert_stock_for_lines` on create/submit; PATCH stock 0 → unavailable
+- Dine-in `POST /api/orders/submit` always new Order; `GET .../active-by-table` → list
+- `PUT|POST /api/orders/checkout-by-table/{table_id}` + shared voucher (`ix_orders_voucher` non-unique)
+- Startup drops legacy unique indexes `idx_one_active_order_per_table*` and `ux_orders_voucher` (no new columns)
+- Receipt Order # sections + cashier name fallback; Counter/Waiter UI
+- Specs `feature-menu-stock`, `feature-order-id-bills`; tests `test_menu_stock`, `test_order_id_bills`
+
 ## 2026-11-28 — Partial cancel history shows voided + kept lines
 
 ### Summary

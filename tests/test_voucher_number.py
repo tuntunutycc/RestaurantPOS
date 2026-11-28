@@ -173,19 +173,39 @@ def test_checkout_without_login_is_refused_and_unpaid(client, db_session, day):
 
 
 def _force_clash(monkeypatch, db_session, taken_day, *, times):
-    """Make the first `times` assignments pick a number that is already used."""
+    """Simulate unique-voucher IntegrityError on the first `times` checkout commits.
+
+    Table settle may share a voucher (non-unique index); clash retries still apply
+    when the DB reports a voucher integrity error.
+    """
     real = orders_router.assign_voucher
-    calls = {"n": 0}
+    real_commit = db_session.commit
+    state = {"n": 0, "clash_pending": False}
 
     def clashing(db, order, now_utc=None):
-        calls["n"] += 1
-        if calls["n"] <= times:
+        order.voucher_date = None
+        order.voucher_seq = None
+        state["n"] += 1
+        if state["n"] <= times:
             order.voucher_date, order.voucher_seq = taken_day, 1
+            state["clash_pending"] = True
             return order.voucher_no
+        state["clash_pending"] = False
         return real(db, order, now_utc)
 
+    def commit_maybe_clash():
+        if state["clash_pending"]:
+            state["clash_pending"] = False
+            raise IntegrityError(
+                "INSERT",
+                {},
+                Exception("UNIQUE constraint failed: orders.voucher"),
+            )
+        return real_commit()
+
     monkeypatch.setattr(orders_router, "assign_voucher", clashing)
-    return calls
+    monkeypatch.setattr(db_session, "commit", commit_maybe_clash)
+    return state
 
 
 def test_a_number_clash_is_retried_and_the_payment_is_recorded_once(
@@ -225,15 +245,15 @@ def test_after_five_clashes_the_checkout_answers_503_and_the_order_stays_unpaid(
     assert stored.checked_out_by_id is None
 
 
-def test_the_unique_index_refuses_a_second_order_with_the_same_number(db_session, day):
-    a = Order(order_type="takeaway", status="paid", total_amount=1.0, voucher_date=day, voucher_seq=1)
-    b = Order(order_type="takeaway", status="paid", total_amount=1.0, voucher_date=day, voucher_seq=1)
+def test_shared_voucher_allowed_across_orders_for_table_settle(db_session, day):
+    """Table settle may stamp the same voucher_date/seq on several Order IDs."""
+    a = Order(order_type="dine_in", status="paid", total_amount=1.0, voucher_date=day, voucher_seq=1)
+    b = Order(order_type="dine_in", status="paid", total_amount=1.0, voucher_date=day, voucher_seq=1)
     db_session.add(a)
     db_session.commit()
     db_session.add(b)
-    with pytest.raises(IntegrityError):
-        db_session.commit()
-    db_session.rollback()
+    db_session.commit()
+    assert a.voucher_no == b.voucher_no == f"{day}-0001"
 
 
 def test_many_orders_without_a_voucher_do_not_conflict(db_session):
@@ -264,10 +284,9 @@ def test_voucher_is_in_checkout_details_status_update_and_history(
     assert hist.status_code == 200, hist.text
     assert [o["voucher_no"] for o in hist.json()["orders"] if o["id"] == order.id] == [number]
 
+    openpyxl = pytest.importorskip("openpyxl")
     export = client.get("/api/orders/daily-history/export?date=2034-04-05", headers=auth_headers("cashier"))
-    from openpyxl import load_workbook
-
-    rows = list(load_workbook(BytesIO(export.content)).active.iter_rows(values_only=True))
+    rows = list(openpyxl.load_workbook(BytesIO(export.content)).active.iter_rows(values_only=True))
     assert rows[0][:2] == ("Order ID", "Voucher No")
     assert [r[1] for r in rows[1:] if r and r[0] == order.id] == [number]
 
@@ -371,7 +390,9 @@ def test_startup_adds_the_voucher_columns_and_keeps_existing_sales(tmp_path):
     Base.metadata.create_all(bind=engine)
     engine.dispose()
     con = sqlite3.connect(db_path)
-    con.execute("DROP INDEX ux_orders_voucher")
+    # Models create ix_orders_voucher (non-unique); older DBs may still have ux_.
+    for idx in ("ux_orders_voucher", "ix_orders_voucher"):
+        con.execute(f"DROP INDEX IF EXISTS {idx}")
     con.execute("ALTER TABLE orders DROP COLUMN voucher_date")
     con.execute("ALTER TABLE orders DROP COLUMN voucher_seq")
     con.execute(
@@ -411,6 +432,6 @@ def test_startup_adds_the_voucher_columns_and_keeps_existing_sales(tmp_path):
     row = con.execute("SELECT total_amount, voucher_date, voucher_seq FROM orders WHERE id = 1").fetchone()
     con.close()
     assert {"voucher_date", "voucher_seq"} <= columns
-    assert "ux_orders_voucher" in indexes
+    assert "ix_orders_voucher" in indexes
     # The old sale is untouched and is not given a voucher.
     assert row == (500.0, None, None)

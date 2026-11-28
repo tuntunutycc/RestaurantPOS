@@ -73,7 +73,7 @@ Body: login requests accept optional `device_id` for session binding.
 
 See `specs/feature-menu-rbac/` for cashier availability-only contract.
 
-**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `track_stock` (default false), `stock_qty` (default 0; meaningful when tracking), `sort_order` (integer serial for Admin/Waiter list order; create omits → `max+1`), `modifiers_config`, etc. Stock decrements only at checkout (`specs/feature-menu-stock`). Display order: `specs/feature-menu-sort-order`.
+**MenuItem fields:** `price`, `discount_price` (legacy), `discount_type`, `discount_value`, `takeaway_price`, `tax_type`, `tax_value`, `track_stock` (default false), `stock_qty` (default 0; meaningful when tracking), `sort_order` (integer serial for Admin/Waiter list order; create omits → `max+1`), `modifiers_config`, etc. Stock is **gated + decremented at submit/create**; Waiter cart shows a local hold; checkout does not decrement again; cancel does not restock (`specs/feature-menu-stock`). Display order: `specs/feature-menu-sort-order`. Dine-in Order IDs / table vouchers: `specs/feature-order-id-bills`.
 
 **Modifiers:** `modifiers_config` = `[{ group, is_required, options: [{ name, price }] }]`. Order lines use `selected_modifiers: [{ name, price, group?, quantity? }]` (`quantity` default 1; money = `sum(price * quantity)`).
 
@@ -131,21 +131,22 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | POST | `/api/orders/` | `OrderCreateResponse` | **Legacy** create/append; no batch/kitchen print |
 | GET | `/api/orders/` | `list[OrderResponseDetail]` | Optional `status` filter |
 | GET | `/api/orders/active-takeaways` | `list[ActiveTakeawayOrderResponse]` | `order_type=takeaway`, not paid/cancelled |
-| GET | `/api/orders/tables` | `list[OrderResponseDetail]` | Checkout-ready tables: one canonical order per table, sorted by table. Takeaway orders (no table) are not listed here, use `GET /api/orders/active-takeaways`. Never `500` because of an open takeaway. |
-| GET | `/api/orders/active-by-table/{table_id}` | `OrderResponseDetail` | |
+| GET | `/api/orders/tables` | `list[OrderResponseDetail]` | All unpaid dine-in orders (multiple Order IDs per table allowed), sorted by table then id. Takeaways are not listed here — use `GET /api/orders/active-takeaways`. |
+| GET | `/api/orders/active-by-table/{table_id}` | `list[OrderResponseDetail]` | All unpaid orders for the table (each dine-in submit = its own Order ID) |
 | GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → **admin/root only** (`403` for cashier). `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). **Partial** orders return **all** lines (kept + voided) on paid/cancelled/all so the voided item is visible; full voids still list cancelled lines only. Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` for paid. |
 | GET | `/api/orders/daily-history/export?date=&discount=&status=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
 | PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy bulk cancel path |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |
 | GET | `/api/orders/{order_id}/details` | `OrderDetailsResponse` | **Full breakdown** + item snapshots |
 | PUT | `/api/orders/{order_id}/items/{item_id}/status` | `OrderDetailsResponse` | `pending`/`cooking`/`served` for POS roles; **`cancelled` requires root/admin/cashier** (waiter `403`). Same body as `GET .../details` |
-| POST | `/api/orders/submit` | `OrderSubmitResponse` | **Primary** submit; batching + kitchen slips queued (`warning` = printer already offline, or slips not queued) |
+| POST | `/api/orders/submit` | `OrderSubmitResponse` | **Primary** submit. Dine-in always creates a **new** Order ID (no append). Takeaway may append when `order_id` is set. Kitchen slips queued (`warning` = printer offline / not queued). Stock gate: tracked item short → `400`. |
 
 ### Checkout (`CHECKOUT_ROLES`: root, admin, cashier)
 
 | Method | Path |
 |--------|------|
-| POST/PUT | `/api/orders/{order_id}/checkout` | `OrderCheckoutResponse` |
+| POST/PUT | `/api/orders/{order_id}/checkout` | `OrderCheckoutResponse` | Single-order pay. Frees table only if no other unpaid orders remain. `cashier_name` defaults to logged-in username. |
+| POST/PUT | `/api/orders/checkout-by-table/{table_id}` | `TableCheckoutResponse` | Pay **all** unpaid orders on the table; one shared `voucher_no`; one combined receipt grouped by Order #. Same payment body as single checkout. |
 | POST | `/api/orders/{order_id}/retry-print` | `PrintRetryResponse` | Re-queue the order's `failed` slips; returns at once. Waiter: kitchen slips only. `404` unknown order |
 | GET | `/api/orders/{order_id}/print-jobs` | `PrintJobResponse[]` | Every slip recorded for the order |
 | GET | `/api/print-jobs/failed?hours=12` | `PrintJobResponse[]` | Retryable failed slips of the last `hours` (1–168), newest first. Waiter: kitchen slips only |
@@ -160,7 +161,7 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 - `printer_id` — optional cashier printer id
 - `cashier_name` — optional free-text label printed on the receipt (blank → omitted / stored null)
 
-**Voucher number:** checkout gives the order `voucher_no` (`YYYYMMDD-NNNN`, Myanmar date, restarts at 0001 every day; see `specs/feature-voucher-number`). `voucher_no` is also in `OrderResponseDetail`, `OrderDetailsResponse` and `DailyOrderHistoryOrder`; `null` before payment and on orders from before the feature. Clients cannot send it. A number clash is retried server-side; after 5 failed attempts checkout answers `503` and the order stays unpaid. **Cashier receipt** prints `Voucher:` and always `Order: #<orders.id>` (same id as kitchen slips) for reconciliation. Order History UI can filter the loaded day by Order # / voucher text.
+**Voucher number:** checkout gives the order `voucher_no` (`YYYYMMDD-NNNN`, Myanmar date, restarts at 0001 every day; see `specs/feature-voucher-number`). Table settle may **share** one voucher across several Order IDs (index is non-unique). `voucher_no` is also in `OrderResponseDetail`, `OrderDetailsResponse` and `DailyOrderHistoryOrder`; `null` before payment and on orders from before the feature. Clients cannot send it. A number clash is retried server-side; after 5 failed attempts checkout answers `503` and the order stays unpaid. **Cashier receipt** prints `Voucher:`, `Cashier:`, and `Order: #<id>` (or `--- Order #<id> ---` sections for multi-order table bills). Order History UI can filter the loaded day by Order # / voucher text.
 
 **Checkout response (`OrderCheckoutResponse`):** same fields as `OrderResponseDetail` (including `cash_amount`, `kpay_amount`, `mmqr_amount`, and `mobile_money_amount` = KPay + MMQR) plus optional `warning` (`Receipt was not printed: <reason>`, only when the receipt could not be queued). The receipt is printed by the print queue after the response; a failed print is a `failed` print job (`GET /api/orders/{id}/print-jobs`, WebSocket `print_job_updated`). Payment success is always reflected by HTTP 200 + `status=paid`; print failures do not roll back checkout.
 

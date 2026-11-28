@@ -185,11 +185,24 @@ window.addEventListener('DOMContentLoaded', () => {
 const CASHIER_PRINTER_STORAGE_KEY = 'selectedCashierPrinterId';
 const CASHIER_NAME_STORAGE_KEY = 'currentCashierName';
 
+function loggedInUsername() {
+  try {
+    const user = window.auth?.getCurrentUser?.()
+      || window.auth?.currentUser
+      || JSON.parse(localStorage.getItem('user') || 'null');
+    return String(user?.username || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 function getCurrentCashierName() {
   const input = document.getElementById('cashier-name-input');
   const fromInput = (input && input.value ? String(input.value) : '').trim();
   if (fromInput) return fromInput;
-  return (localStorage.getItem(CASHIER_NAME_STORAGE_KEY) || '').trim();
+  const stored = (localStorage.getItem(CASHIER_NAME_STORAGE_KEY) || '').trim();
+  if (stored) return stored;
+  return loggedInUsername();
 }
 
 function initCashierNameInput() {
@@ -197,6 +210,10 @@ function initCashierNameInput() {
   if (!input) return;
   const stored = (localStorage.getItem(CASHIER_NAME_STORAGE_KEY) || '').trim();
   if (stored) input.value = stored;
+  else if (!(input.value || '').trim()) {
+    const username = loggedInUsername();
+    if (username) input.value = username;
+  }
   const persist = () => {
     const value = String(input.value || '').trim();
     if (value) localStorage.setItem(CASHIER_NAME_STORAGE_KEY, value);
@@ -2106,7 +2123,7 @@ async function fetchActiveTakeawayOrders() {
   return res.json();
 }
 
-async function fetchActiveOrderByTable(tableId) {
+async function fetchActiveOrdersByTable(tableId) {
   const res = await fetch(`${API_BASE}/api/orders/active-by-table/${tableId}`, {
     headers: { ...window.auth.getAuthHeaders() },
   });
@@ -2115,7 +2132,39 @@ async function fetchActiveOrderByTable(tableId) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.detail || `No active order for table ${tableId}`);
   }
-  return res.json();
+  const data = await res.json();
+  if (Array.isArray(data)) return data;
+  return data ? [data] : [];
+}
+
+/** @deprecated Prefer fetchActiveOrdersByTable — returns newest open order for legacy callers. */
+async function fetchActiveOrderByTable(tableId) {
+  const orders = await fetchActiveOrdersByTable(tableId);
+  return orders.length ? orders[orders.length - 1] : null;
+}
+
+function mergeOrdersForCheckout(orders) {
+  const list = (orders || []).filter(Boolean);
+  if (!list.length) return null;
+  const items = [];
+  let total = 0;
+  list.forEach((o) => {
+    total += Number(o.total_amount) || 0;
+    (o.items || []).forEach((i) => {
+      items.push({ ...i, order_id: Number(i.order_id || o.id) || o.id });
+    });
+  });
+  const waiters = [...new Set(list.map((o) => o.waiter_name).filter(Boolean))];
+  return {
+    id: list[0].id,
+    order_ids: list.map((o) => o.id),
+    table_id: list[0].table_id,
+    table_number: list[0].table_number,
+    order_type: list[0].order_type || 'dine_in',
+    items,
+    total_amount: total,
+    waiter_name: waiters.join(', '),
+  };
 }
 
 /** Checkout needs line ids for Cancel Item — always use /details. */
@@ -2240,9 +2289,20 @@ function renderCashierTablesGrid() {
         return;
       }
       try {
-        const summary = await fetchActiveOrderByTable(tableId);
-        const order = await fetchOrderDetailsForCheckout(summary.id);
-        selectOrder(order, { type: 'table', id: tableId, name: tableName });
+        const summaries = await fetchActiveOrdersByTable(tableId);
+        if (!summaries.length) {
+          throw new Error(t('no_active_order_for_table', 'No active order found for this table.'));
+        }
+        const details = await Promise.all(
+          summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
+        );
+        const merged = mergeOrdersForCheckout(details);
+        selectOrder(merged, {
+          type: 'table',
+          id: tableId,
+          name: tableName,
+          orderIds: details.map((d) => d.id),
+        });
       } catch (e) {
         await dialogAlert(e.message || `${t('no_active_order_for_table', 'No active order found for this table.')}`, 'error', t('load_failed', 'Load Failed'));
       }
@@ -2383,13 +2443,48 @@ async function cancelCashierOrderItem(orderId, itemId) {
   }
   if (window.toast) window.toast.success(t('cancelled', 'Cancelled'));
   const status = String(data.status || '').toLowerCase();
+  const tableSource = cashierCheckoutSource?.type === 'table' ? cashierCheckoutSource : null;
   if (status === 'cancelled') {
+    if (tableSource?.id != null) {
+      try {
+        const summaries = await fetchActiveOrdersByTable(tableSource.id);
+        if (!summaries.length) {
+          clearCheckoutSelection();
+          loadUnpaidOrders();
+          return data;
+        }
+        const details = await Promise.all(
+          summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
+        );
+        selectOrder(mergeOrdersForCheckout(details), {
+          ...tableSource,
+          orderIds: details.map((d) => d.id),
+        });
+        loadUnpaidOrders();
+        return data;
+      } catch {
+        clearCheckoutSelection();
+        loadUnpaidOrders();
+        return data;
+      }
+    }
     clearCheckoutSelection();
     loadUnpaidOrders();
     return data;
   }
-  // Refresh bill from details payload (same shape as GET .../details).
-  selectOrder(data, cashierCheckoutSource);
+  // Single-order refresh, or reload whole table bill when settling multiple Order IDs.
+  if (tableSource?.id != null && (tableSource.orderIds?.length || 0) > 1) {
+    const summaries = await fetchActiveOrdersByTable(tableSource.id);
+    const details = await Promise.all(
+      summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
+    );
+    selectOrder(mergeOrdersForCheckout(details), {
+      ...tableSource,
+      orderIds: details.map((d) => d.id),
+    });
+  } else {
+    selectOrder(data, cashierCheckoutSource);
+  }
   loadUnpaidOrders();
   return data;
 }
@@ -2403,11 +2498,18 @@ function selectOrder(order, source = null) {
       type: source.type,
       id: Number(source.id),
       name: source.name != null ? String(source.name) : undefined,
+      orderIds: Array.isArray(source.orderIds)
+        ? source.orderIds.map(Number)
+        : (Array.isArray(order.order_ids) ? order.order_ids.map(Number) : undefined),
     };
   } else if (String(order.order_type || '').toLowerCase() === 'takeaway') {
     cashierCheckoutSource = { type: 'takeaway', id: Number(order.id) };
   } else if (order.table_id != null) {
-    cashierCheckoutSource = { type: 'table', id: Number(order.table_id) };
+    cashierCheckoutSource = {
+      type: 'table',
+      id: Number(order.table_id),
+      orderIds: Array.isArray(order.order_ids) ? order.order_ids.map(Number) : [Number(order.id)],
+    };
   } else {
     cashierCheckoutSource = null;
   }
@@ -2421,23 +2523,28 @@ function selectOrder(order, source = null) {
   const checkoutHeaderEl = document.getElementById('checkout-header');
   if (checkoutHeaderEl) {
     const place = cashierOrderDisplayLabel(order, cashierCheckoutSource);
-    const orderNo = order?.id != null ? ` · Order #${order.id}` : '';
+    const ids = cashierCheckoutSource?.orderIds?.length
+      ? cashierCheckoutSource.orderIds
+      : (order?.id != null ? [order.id] : []);
+    const orderNo = ids.length > 1
+      ? ` · Orders #${ids.join(', #')}`
+      : (ids.length === 1 ? ` · Order #${ids[0]}` : '');
     checkoutHeaderEl.textContent = `${t('checkout', 'Checkout')} - ${place}${orderNo}`;
   }
-  // Review #23/#30: group by batch with separators. #18: show pre-tax line amount.
-  const batchGroups = new Map();
+  // Group by Order # (each dine-in submit is its own Order ID). #18: pre-tax line amount.
+  const orderGroups = new Map();
   visibleItems.forEach((i) => {
-    const batch = Math.max(1, Math.floor(Number(i?.batch_number) || 1));
-    if (!batchGroups.has(batch)) batchGroups.set(batch, []);
-    batchGroups.get(batch).push(i);
+    const oid = Math.max(1, Math.floor(Number(i?.order_id || order.id) || 1));
+    if (!orderGroups.has(oid)) orderGroups.set(oid, []);
+    orderGroups.get(oid).push(i);
   });
-  const sortedBatches = Array.from(batchGroups.keys()).sort((a, b) => a - b);
-  const itemsRows = sortedBatches
-    .map((batch, batchIdx) => {
-      const header = sortedBatches.length > 1
-        ? `<tr class="border-t border-dashed border-slate-300"><td colspan="4" class="pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHtml(t('batch', 'Batch'))} #${batch}</td></tr>`
-        : (batchIdx === 0 ? '' : '');
-      const rows = batchGroups.get(batch).map((i) => {
+  const sortedOrderIds = Array.from(orderGroups.keys()).sort((a, b) => a - b);
+  const itemsRows = sortedOrderIds
+    .map((oid, orderIdx) => {
+      const header = sortedOrderIds.length > 1
+        ? `<tr class="border-t border-dashed border-slate-300"><td colspan="4" class="pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHtml(t('order', 'Order'))} #${oid}</td></tr>`
+        : (orderIdx === 0 ? '' : '');
+      const rows = orderGroups.get(oid).map((i) => {
         const mods = Array.isArray(i.selected_modifiers) ? i.selected_modifiers : [];
         const modsHtml = mods.length
           ? `<div class="text-xs text-slate-500">${mods.map((m) => {
@@ -2491,7 +2598,9 @@ function selectOrder(order, source = null) {
     receiptContent.querySelectorAll('[data-cashier-cancel-item-id]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const itemId = Number(btn.getAttribute('data-cashier-cancel-item-id'));
-        if (!selectedOrderId || !itemId) return;
+        const line = selectedOrderVisibleItems.find((x) => Number(x.id) === itemId);
+        const owningOrderId = Number(line?.order_id) || selectedOrderId;
+        if (!owningOrderId || !itemId) return;
         const ok = await dialogConfirm(
           t(
             'cancel_item_confirm',
@@ -2502,7 +2611,7 @@ function selectOrder(order, source = null) {
         if (!ok) return;
         btn.disabled = true;
         try {
-          await cancelCashierOrderItem(selectedOrderId, itemId);
+          await cancelCashierOrderItem(owningOrderId, itemId);
         } catch (err) {
           console.error(err);
           await dialogAlert(err.message || t('load_failed', 'Load Failed'), 'error', t('cancel_item', 'Cancel Item'));
@@ -2625,7 +2734,11 @@ document.getElementById('btn-process-payment').addEventListener('click', async (
   btn.disabled = true;
   btn.textContent = t('processing', 'Processing...');
   try {
-    const res = await fetch(`${API_BASE}/api/orders/${selectedOrderId}/checkout`, {
+    const tableCheckout = cashierCheckoutSource?.type === 'table' && cashierCheckoutSource.id != null;
+    const checkoutUrl = tableCheckout
+      ? `${API_BASE}/api/orders/checkout-by-table/${cashierCheckoutSource.id}`
+      : `${API_BASE}/api/orders/${selectedOrderId}/checkout`;
+    const res = await fetch(checkoutUrl, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', ...window.auth.getAuthHeaders() },
       body: JSON.stringify(payload),
@@ -4274,7 +4387,7 @@ function renderMenuItems(items) {
               class="w-14 px-1.5 py-1 border border-slate-300 rounded text-right text-xs" />`
         : `<span class="text-slate-600">${serialVal}</span>`;
       const stockCell = m.track_stock
-        ? `<div class="inline-flex items-center gap-1 justify-end" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">
+        ? `<div class="inline-flex items-center gap-1 justify-end" title="${escapeAttr(t('stock_checkout_hint', 'Cart holds stock until you submit. Cancel after submit does not restock.'))}">
             <input type="number" min="0" step="1" inputmode="numeric"
               data-stock-qty-input="${m.id}"
               value="${Math.max(0, Math.floor(Number(m.stock_qty) || 0))}"

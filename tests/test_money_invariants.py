@@ -70,9 +70,10 @@ def test_submit_add_on_batches_decimal_total_stable(client, db_session, auth_hea
 
     second = _submit_one_batch(client, headers, table.id, item.id, 1)
     assert second.status_code == 200, second.text
-    # 9.99 + 3.33 = 13.32
-    assert second.json()["total_amount"] == 13.32
-    assert f"{second.json()['total_amount']:.2f}" == "13.32"
+    # Each dine-in submit is its own Order ID (no append); second bill is 3.33.
+    assert second.json()["id"] != first.json()["id"]
+    assert second.json()["total_amount"] == 3.33
+    assert f"{second.json()['total_amount']:.2f}" == "3.33"
 
 
 def test_checkout_decimal_change_amount_stable(client, db_session, auth_headers):

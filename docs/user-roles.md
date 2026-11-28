@@ -42,9 +42,9 @@ Bilingual guide to what each login role can do in the current Restaurant POS.
   စားပွဲရွေးခြင်း / walk-in ပါဆယ် စတင်ခြင်း  
 - Build a cart, modifiers, notes; edit cart **before Submit**  
   အော်ဒါ cart တည်ဆောက်၊ မှတ်ချက်၊ **Submit မလုပ်ခင်** ပြင်/ဖယ်  
-- **Submit** order (kitchen slip prints; batches 1, 2, 3…)  
-  **Submit** တင်ခြင်း (kitchen slip ထွက်၊ batch ခွဲနိုင်)  
-- Add more items to an open table/takeaway (new batch)  
+- **Submit** order (kitchen slip prints; each dine-in submit = new Order ID)  
+  **Submit** တင်ခြင်း (kitchen slip ထွက်၊ dine-in တစ်ကြိမ်တင် = Order ID အသစ်)  
+- Add more items: dine-in creates another Order on the same table; takeaway may append  
   ဖွင့်ထားသော အော်ဒါပေါ် ထပ်တင်ခြင်း  
 - Mark line items **Served** / undo to pending  
   လိုင်းကို **Served** မှတ်ခြင်း / ပြန် pending  

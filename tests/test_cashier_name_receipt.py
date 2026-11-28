@@ -89,7 +89,9 @@ def test_checkout_persists_cashier_name(client, db_session, auth_headers):
         _purge(db_session, order.id)
 
 
-def test_checkout_blank_cashier_name_stored_as_null(client, db_session, auth_headers):
+def test_checkout_blank_cashier_name_falls_back_to_username(
+    client, db_session, auth_headers, seed_users
+):
     order = _seed_open_order(db_session)
     try:
         res = client.put(
@@ -103,9 +105,10 @@ def test_checkout_blank_cashier_name_stored_as_null(client, db_session, auth_hea
             },
         )
         assert res.status_code == 200, res.text
-        assert res.json().get("cashier_name") in (None, "")
+        expected = seed_users["cashier"].username
+        assert res.json().get("cashier_name") == expected
         db_session.refresh(order)
-        assert order.cashier_name is None
+        assert order.cashier_name == expected
     finally:
         _purge(db_session, order.id)
 

@@ -78,7 +78,7 @@ def test_several_open_takeaways_alone_return_200_and_no_rows_from_them(client, d
     assert t1.id not in ids and t2.id not in ids
 
 
-def test_one_row_per_table_sorted_by_table_and_canonical_order_kept(client, db_session, auth_headers):
+def test_all_open_orders_per_table_sorted_by_table_and_id(client, db_session, auth_headers):
     table, item = _table(db_session)
     pending = _order(db_session, item, table=table, status="pending")
     live = _order(db_session, item, table=table, status="open")
@@ -86,9 +86,7 @@ def test_one_row_per_table_sorted_by_table_and_canonical_order_kept(client, db_s
     body = _get(client, auth_headers)
 
     rows = [o for o in body if o["table_id"] == table.id]
-    assert len(rows) == 1
-    assert rows[0]["id"] == live.id  # open tab wins over a pending one
-    assert pending.id not in {o["id"] for o in body if o["table_id"] == table.id}
+    assert {o["id"] for o in rows} == {pending.id, live.id}
     keys = [o["table_id"] for o in body]
     assert keys == sorted(keys)
 

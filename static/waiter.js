@@ -423,6 +423,7 @@ function clearCartAndContext() {
   updateOrderSourceView();
   renderSelectedTableLabel();
   renderCart();
+  refreshMenuStockDisplay();
   if (window.toast?.info) window.toast.info(t('clear_context', 'Cancel / Clear Context'));
 }
 
@@ -499,7 +500,12 @@ async function fetchActiveTakeawayOrders() {
 }
 
 async function fetchActiveOrderByTable(tableId) {
-  return fetchJson(`${API_BASE}/api/orders/active-by-table/${tableId}`);
+  const data = await fetchJson(`${API_BASE}/api/orders/active-by-table/${tableId}`);
+  // API returns all unpaid orders; Table Details shows the newest.
+  if (Array.isArray(data)) {
+    return data.length ? data[data.length - 1] : null;
+  }
+  return data;
 }
 
 async function fetchOrderDetails(orderId) {
@@ -592,15 +598,17 @@ function renderMenu() {
     return;
   }
   grid.innerHTML = filtered.map((m) => {
-    const available = m.is_available !== false;
+    const left = displayStockLeft(m);
+    const outOfStock = m.track_stock === true && left <= 0;
+    const available = m.is_available !== false && !outOfStock;
     const soldOutBadge = available
       ? ''
-      : '<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-600 text-white">Sold Out</span>';
+      : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-600 text-white">${escapeHtml(outOfStock ? t('out_of_stock', 'Out of stock') : t('sold_out', 'Sold Out'))}</span>`;
     const promotedBadge = m.is_promoted === true
       ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500 text-white shadow">★ Promo</span>'
       : '';
     const stockBadge = m.track_stock
-      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-700 text-white" title="${escapeAttr(t('stock_checkout_hint', 'Stock decreases only when the bill is paid (checkout).'))}">${escapeHtml(t('stock_left', 'Stock left'))}: ${escapeHtml(String(Math.max(0, Math.floor(Number(m.stock_qty) || 0))))}</span>`
+      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-700 text-white" title="${escapeAttr(t('stock_checkout_hint', 'Cart holds stock until submit; cancel after submit does not restock.'))}">${escapeHtml(t('stock_left', 'Stock left'))}: ${escapeHtml(String(left))}</span>`
       : '';
     const cardStateClass = available ? 'hover:bg-blue-50' : 'opacity-50 grayscale pointer-events-none';
     const promoBorder = m.is_promoted === true ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200';
@@ -1105,10 +1113,45 @@ async function startTakeawayOrder() {
   setTakeawayContext(name || t('guest', 'Guest'));
 }
 
+/** Qty of this menu item already sitting in the draft cart (not yet submitted). */
+function cartReservedQty(menuItemId) {
+  const id = Number(menuItemId);
+  if (!id) return 0;
+  let n = 0;
+  cart.forEach((entry) => {
+    if (Number(entry?.menu_item?.id) === id) n += Math.max(0, Math.floor(Number(entry.quantity) || 0));
+  });
+  return n;
+}
+
+function serverStockQty(menuItem) {
+  return Math.max(0, Math.floor(Number(menuItem?.stock_qty) || 0));
+}
+
+/** Remaining stock after cart reservation (display only until submit). */
+function displayStockLeft(menuItem) {
+  if (!menuItem || menuItem.track_stock !== true) return null;
+  return Math.max(0, serverStockQty(menuItem) - cartReservedQty(menuItem.id));
+}
+
+function canAddTrackedQty(menuItem, qtyToAdd = 1) {
+  if (!menuItem?.track_stock) return true;
+  return displayStockLeft(menuItem) >= Math.max(1, Math.floor(Number(qtyToAdd) || 1));
+}
+
+function refreshMenuStockDisplay() {
+  if (typeof renderMenu === 'function') renderMenu();
+}
+
 function addToCart(menuItem, selectedModifiers = [], specialInstructions = '', isTakeaway = defaultCartLineTakeaway(), quantity = 1) {
   const id = Number(menuItem?.id);
   if (!id) return;
   const qtyToAdd = Math.max(1, Math.floor(Number(quantity) || 1));
+  const live = getMenuItemById(id) || menuItem;
+  if (!canAddTrackedQty(live, qtyToAdd)) {
+    showError(t('out_of_stock', 'This item is out of stock.'));
+    return;
+  }
   const normalizedModifiers = normalizeSelectedModifiers(selectedModifiers);
   const note = String(specialInstructions || '').trim();
   const takeawayFlag = !!isTakeaway;
@@ -1138,6 +1181,7 @@ function addToCart(menuItem, selectedModifiers = [], specialInstructions = '', i
     });
   }
   renderCart();
+  refreshMenuStockDisplay();
 }
 
 function toggleCartLineTakeaway(lineKey, checked) {
@@ -1163,9 +1207,22 @@ function toggleCartLineTakeaway(lineKey, checked) {
   renderCart();
 }
 
+function isMenuItemOrderable(menuItem) {
+  if (!menuItem) return false;
+  if (menuItem.is_available === false) return false;
+  if (menuItem.track_stock === true && displayStockLeft(menuItem) <= 0) {
+    return false;
+  }
+  return true;
+}
+
 function addSimpleItem(menuItem) {
-  if (menuItem && menuItem.is_available === false) {
-    showError('This item is sold out.');
+  if (!isMenuItemOrderable(menuItem)) {
+    showError(
+      menuItem?.track_stock && displayStockLeft(menuItem) <= 0
+        ? t('out_of_stock', 'This item is out of stock.')
+        : t('sold_out', 'This item is sold out.')
+    );
     return;
   }
   addToCart(menuItem, [], '');
@@ -1174,9 +1231,15 @@ function addSimpleItem(menuItem) {
 function updateCartQuantity(lineKey, delta) {
   const item = cart.get(lineKey);
   if (!item) return;
+  const live = getMenuItemById(item.menu_item?.id);
+  if (delta > 0 && live?.track_stock && !canAddTrackedQty(live, delta)) {
+    showError(t('out_of_stock', 'This item is out of stock.'));
+    return;
+  }
   item.quantity += delta;
   if (item.quantity <= 0) cart.delete(lineKey);
   renderCart();
+  refreshMenuStockDisplay();
 }
 
 /** Index into current cart entry order (New Order Cart only). */
@@ -1524,8 +1587,12 @@ function bindModifierQtySteppers(groupsEl) {
 }
 
 function openModifierModal(menuItem) {
-  if (!menuItem || menuItem.is_available === false) {
-    showError('This item is sold out.');
+  if (!isMenuItemOrderable(menuItem)) {
+    showError(
+      menuItem?.track_stock && displayStockLeft(menuItem) <= 0
+        ? t('out_of_stock', 'This item is out of stock.')
+        : t('sold_out', 'This item is sold out.')
+    );
     return;
   }
   modifierModalItem = menuItem;
@@ -1919,6 +1986,7 @@ function renderTableDetailsItems(orderDetails) {
           setActiveOrderContext(null);
           selectedTableId = null;
           renderCart();
+          refreshMenuStockDisplay();
           updateOrderSourceView();
           renderSelectedTableLabel();
         } else {
@@ -2058,9 +2126,17 @@ function bindSubmitOrder() {
     try {
       const data = await submitOrder(payload);
       if (!data) return;
+      // Submit decrements DB stock; mirror locally until WS arrives.
+      items.forEach(({ menu_item_id, quantity }) => {
+        const m = getMenuItemById(menu_item_id);
+        if (!m || m.track_stock !== true) return;
+        m.stock_qty = Math.max(0, serverStockQty(m) - Math.max(1, Math.floor(Number(quantity) || 1)));
+        if (m.stock_qty <= 0) m.is_available = false;
+      });
       cart.clear();
       setActiveOrderContext(null);
       renderCart();
+      refreshMenuStockDisplay();
       showSuccess(data.message || t('order_submitted', 'Order submitted.'));
       if (data.warning) {
         showWarning(data.warning);
@@ -2167,6 +2243,7 @@ function dismissClosedOrderUi(data) {
     setActiveOrderContext(null);
     selectedTableId = null;
     renderCart();
+    refreshMenuStockDisplay();
     renderSelectedTableLabel();
     updateOrderSourceView();
   }

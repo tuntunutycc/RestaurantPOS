@@ -165,10 +165,19 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
         },
     )
     assert add.status_code == 200, add.text
-    details2 = client.get(f"/api/orders/{order_id}/details", headers=auth_headers("cashier"))
-    lines = details2.json()["items"]
-    soup_line = next(i for i in lines if i["menu_item_name"] == soup.name)
-    noodle_line = next(i for i in lines if i["menu_item_name"] == noodle.name)
+    # Dine-in second submit is a new Order ID (no batch append).
+    noodle_order_id = add.json()["id"]
+    assert noodle_order_id != order_id
+
+    soup_details = client.get(f"/api/orders/{order_id}/details", headers=auth_headers("cashier"))
+    soup_line = next(i for i in soup_details.json()["items"] if i["menu_item_name"] == soup.name)
+    noodle_details = client.get(
+        f"/api/orders/{noodle_order_id}/details", headers=auth_headers("cashier")
+    )
+    noodle_line = next(
+        i for i in noodle_details.json()["items"] if i["menu_item_name"] == noodle.name
+    )
+    assert noodle_line["id"]
 
     cancel = client.put(
         f"/api/orders/{order_id}/items/{soup_line['id']}/status",
@@ -181,9 +190,9 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
     assert line.item_status == "cancelled"
     assert line.cancelled_by_id == seed_users["cashier"].id
 
-    # 3) Checkout: stock decrements; receipt text has voucher + Order #
+    # 3) Noodle stock already decremented at submit; checkout pays + receipt text
     pay = client.put(
-        f"/api/orders/{order_id}/checkout",
+        f"/api/orders/{noodle_order_id}/checkout",
         headers=auth_headers("cashier"),
         json={
             "payment_method": "cash",
@@ -197,7 +206,7 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
     assert body["status"] == "paid"
     assert body.get("voucher_no")
     receipt = build_receipt_text(
-        order_id=order_id,
+        order_id=noodle_order_id,
         voucher_no=body["voucher_no"],
         served_by="waiter1",
         location_label="T1",
@@ -209,19 +218,19 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
         payment_method="cash",
     )
     assert f"Voucher: {body['voucher_no']}" in receipt
-    assert f"Order: #{order_id}" in receipt
+    assert f"Order: #{noodle_order_id}" in receipt
 
     db_session.refresh(noodle)
     assert noodle.stock_qty == 3  # 5 - 2; cancelled soup did not affect stock
 
-    # 4) History roles: cashier sees paid; admin sees cancelled lines day filter.
+    # 4) History roles: cashier sees paid noodle order; admin sees all.
     day = datetime.utcnow().strftime("%Y-%m-%d")
     paid = client.get(
         f"/api/orders/daily-history?date={day}",
         headers=auth_headers("cashier"),
     )
     assert paid.status_code == 200, paid.text
-    assert any(o["id"] == order_id for o in paid.json()["orders"])
+    assert any(o["id"] == noodle_order_id for o in paid.json()["orders"])
 
     cancelled_blocked = client.get(
         f"/api/orders/daily-history?date={day}&status=cancelled",
@@ -229,14 +238,12 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
     )
     assert cancelled_blocked.status_code == 403
 
-    # Cancelled-only list may be empty for this day if the order is paid (line cancel
-    # then checkout → order is paid). Admin "all" must still show the paid order.
     admin_all = client.get(
         f"/api/orders/daily-history?date={day}&status=all",
         headers=auth_headers("admin"),
     )
     assert admin_all.status_code == 200, admin_all.text
-    assert any(o["id"] == order_id for o in admin_all.json()["orders"])
+    assert any(o["id"] == noodle_order_id for o in admin_all.json()["orders"])
 
 
 def test_stock_zero_auto_sold_out_also_blocks_linked_addon(client, db_session, auth_headers):
