@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-28 — Align regression tests with Order-ID bills + stock-at-submit
+
+### Summary
+Updated concurrency, e2e, linked-addon, price-safety, print-queue, and voucher startup tests for “new Order ID per dine-in submit” and stock decrement at submit. Startup now adds voucher columns before creating `ix_orders_voucher`.
+
+### Changed
+- `main.py` — voucher index repair after column ADD
+- Tests listed above (expectations only; product behavior unchanged)
+
+## 2026-11-28 — Fix dine-in submit blocked by legacy UNIQUE index
+
+### Summary
+After Order-ID bills, a second unpaid dine-in order on the same table failed on live DBs that still had `idx_one_active_order_per_table*`. Submit now drops those indexes (same transaction), startup repair is centralized, and waiter “Add More” no longer sends `order_id` for dine-in.
+
+### Changed
+- `services/schema_repair.py` — drop legacy one-active-order + voucher unique indexes
+- `routers/orders.py` — heal before create/submit commit
+- `static/waiter.js` — dine-in Add More clears `source_order_id`
+- `tests/test_order_id_bills.py` — regression for legacy index heal
+
 ## 2026-11-28 — Concurrent waiter load test + SQLite WAL
 
 ### Summary

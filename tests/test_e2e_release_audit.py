@@ -105,17 +105,19 @@ def test_waiter_submit_qty_from_cart_controls_marks_table_occupied(
         },
     )
     assert append.status_code == 200, append.text
+    assert append.json()["id"] != order_id  # new Order ID (Order-ID bills)
     db_session.expire_all()
     table = db_session.query(Table).filter(Table.id == table.id).first()
     assert table.status == "occupied"
-    details2 = client.get(
-        f"/api/orders/{order_id}/details",
+    active = client.get(
+        f"/api/orders/active-by-table/{table.id}",
         headers=auth_headers("waiter"),
     )
-    assert details2.status_code == 200
+    assert active.status_code == 200, active.text
     food_qty = sum(
         i["quantity"]
-        for i in details2.json()["items"]
+        for o in active.json()
+        for i in (o.get("items") or [])
         if i["menu_item_name"] == food.name
         and str(i.get("item_status") or "").lower() != "cancelled"
     )

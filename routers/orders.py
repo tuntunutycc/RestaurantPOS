@@ -65,6 +65,40 @@ from schemas import (
 router = APIRouter(prefix="/api")
 logger = logging.getLogger(__name__)
 
+
+def _ensure_multi_order_table_indexes(db: Session) -> None:
+    """Drop legacy one-active-order UNIQUE indexes (own short txn; before BEGIN IMMEDIATE)."""
+    try:
+        from services.schema_repair import drop_legacy_one_active_order_indexes
+
+        if db.in_transaction():
+            db.commit()
+        drop_legacy_one_active_order_indexes(db)
+        if db.in_transaction():
+            db.commit()
+    except Exception:
+        logger.exception("Failed ensuring multi-order-per-table indexes")
+
+
+def _commit_order_write(db: Session) -> None:
+    """Commit an order insert; heal legacy UNIQUE indexes and ask client to retry if needed."""
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        msg = str(getattr(exc, "orig", None) or exc).lower()
+        if "idx_one_active_order" in msg or "unique" in msg or "table_id" in msg:
+            _ensure_multi_order_table_indexes(db)
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Database schema was updated for multiple orders per table. "
+                    "Please submit the order again."
+                ),
+            ) from exc
+        raise
+
+
 OPEN_ORDER_STATUSES = ("open", "dining")
 DELETED_ITEM_LABEL = "[Deleted Item]"
 DELETED_USER_LABEL = "[Deleted User]"
@@ -681,6 +715,7 @@ async def create_order(
 
     from services.sqlite_lock import begin_immediate
 
+    _ensure_multi_order_table_indexes(db)
     begin_immediate(db)
 
     table = None
@@ -781,7 +816,7 @@ async def create_order(
     if table:
         table.status = "occupied"
     stock_payloads = _stock_touch_payloads(stock_touched, stock_flipped)
-    db.commit()
+    _commit_order_write(db)
     db.refresh(db_order)
     if table and previous_status != table.status:
         await _broadcast_table_status_changed(request, table)
@@ -1448,6 +1483,8 @@ async def submit_order(
     # Serialize table-order / checkout-adjacent writes on SQLite.
     from services.sqlite_lock import begin_immediate
 
+    # Heal live DBs that still carry the old partial UNIQUE indexes (Order-ID bills).
+    _ensure_multi_order_table_indexes(db)
     begin_immediate(db)
 
     table = None
@@ -1630,7 +1667,7 @@ async def submit_order(
     if table:
         table.status = "occupied"
     stock_payloads = _stock_touch_payloads(stock_touched, stock_flipped)
-    db.commit()
+    _commit_order_write(db)
     db.refresh(order)
 
     print_meta["order_id"] = order.id

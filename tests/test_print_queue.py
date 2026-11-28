@@ -1026,23 +1026,26 @@ _LIFESPAN_SCRIPT = textwrap.dedent(
         out["slips_received"] = len(printer.arrivals)
         out["gaps"] = [b - a for a, b in zip(printer.arrivals, printer.arrivals[1:])]
 
-        # Printer unreachable -> failed, order still saved.
+        # Printer unreachable -> failed, order still saved (new Order ID per dine-in submit).
         c.put(f"/api/printers/{kitchen['id']}", headers=H, json={"host": "127.0.0.1", "port": dead_port})
         res = submit(1)
         out["offline_submit_status"] = res.status_code
         out["offline_warning"] = res.json().get("warning")
-        out["failed_recorded"] = bool(wait_for(lambda: "failed" in statuses(order_id)))
-        failed = [j for j in c.get("/api/print-jobs/failed", headers=H).json() if j["order_id"] == order_id]
+        offline_oid = res.json()["id"]
+        out["failed_recorded"] = bool(wait_for(lambda: "failed" in statuses(offline_oid)))
+        failed = [j for j in c.get("/api/print-jobs/failed", headers=H).json() if j["order_id"] == offline_oid]
         out["failed_listed"] = [(j["print_status"], bool(j["error_message"])) for j in failed]
 
-        # Admin fixes the printer address, staff press Retry.
+        # Admin fixes the printer address, staff press Retry on the offline order.
         c.put(f"/api/printers/{kitchen['id']}", headers=H, json={"host": "127.0.0.1", "port": printer.port})
         before = len(printer.arrivals)
-        retry = c.post(f"/api/orders/{order_id}/retry-print", headers=H)
+        retry = c.post(f"/api/orders/{offline_oid}/retry-print", headers=H)
         out["retry"] = [retry.status_code, retry.json()["requeued"], retry.json()["skipped"]]
-        out["retry_printed"] = bool(wait_for(lambda: statuses(order_id) == ["printed"] * 5))
+        out["retry_printed"] = bool(wait_for(lambda: statuses(offline_oid) == ["printed"]))
         out["retry_slips_received"] = len(printer.arrivals) - before
-        out["failed_list_empty_after_retry"] = not [j for j in c.get("/api/print-jobs/failed", headers=H).json() if j["order_id"] == order_id]
+        out["failed_list_empty_after_retry"] = not [
+            j for j in c.get("/api/print-jobs/failed", headers=H).json() if j["order_id"] == offline_oid
+        ]
 
     out["queue_stopped_after_shutdown"] = main.app.state.print_queue._loop is None
     print("RESULT=" + json.dumps(out))

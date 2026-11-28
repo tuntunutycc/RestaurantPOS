@@ -1851,6 +1851,10 @@ function activateContextFromOrderDetails() {
     const customer = String(ctx.customer_name || '').trim() || t('walk_in', 'Walk-in');
     ctx.append_mode = true;
     ctx.title = `${t('adding_to_takeaway', 'Adding to Takeaway')}: ${customer}`;
+  } else {
+    // Dine-in Add More always opens a *new* Order ID — never send order_id.
+    delete ctx.append_mode;
+    delete ctx.source_order_id;
   }
   setActiveOrderContext(ctx);
   currentView = activeOrderContext.type === 'takeaway' ? 'takeaway' : 'tables';

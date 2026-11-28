@@ -102,45 +102,52 @@ def test_open_order_keeps_the_old_price_and_new_items_use_the_new_price(
     table, _, item = _shop(db_session, price=3500.0)
     first = _order(client, auth_headers, table, item)
     assert first.status_code == 200, first.text
-    order_id = first.json()["id"]
+    order_a = first.json()["id"]
 
     _set_price(client, auth_headers, item.id, 4000.0)
 
-    before_add = _details(client, auth_headers, order_id)
+    before_add = _details(client, auth_headers, order_a)
     assert before_add["total_amount"] == 3500.0  # the price rise did not touch the open bill
     assert before_add["items"][0]["unit_price_at_sale"] == 3500.0
 
-    second = _order(client, auth_headers, table, item)  # add-on to the same table
-    assert second.status_code == 200 and second.json()["id"] == order_id
+    second = _order(client, auth_headers, table, item)  # new Order ID on same table
+    assert second.status_code == 200, second.text
+    order_b = second.json()["id"]
+    assert order_b != order_a
 
-    after_add = _details(client, auth_headers, order_id)
-    assert [i["unit_price_at_sale"] for i in after_add["items"]] == [3500.0, 4000.0]
-    assert [i["subtotal"] for i in after_add["items"]] == [3500.0, 4000.0]
-    assert after_add["total_amount"] == 7500.0
-    assert after_add["breakdown_grand_total"] == 7500.0
+    assert _details(client, auth_headers, order_a)["total_amount"] == 3500.0
+    after_b = _details(client, auth_headers, order_b)
+    assert after_b["items"][0]["unit_price_at_sale"] == 4000.0
+    assert after_b["total_amount"] == 4000.0
 
-    paid = _checkout(client, auth_headers("cashier"), order_id, payment_method="cash", amount_tendered=7500.0)
+    paid = client.put(
+        f"/api/orders/checkout-by-table/{table.id}",
+        headers=auth_headers("cashier"),
+        json={"payment_method": "cash", "amount_tendered": 7500.0, "issue_receipt": False},
+    )
     assert paid.status_code == 200, paid.text
-    assert paid.json()["total_amount"] == 7500.0
-    assert paid.json()["cash_amount"] == 7500.0
+    assert float(paid.json()["total_amount"]) == 7500.0
 
 
 def test_cancelling_a_line_after_a_price_change_uses_the_price_it_was_sold_at(
     client, db_session, auth_headers
 ):
     table, _, item = _shop(db_session, price=3500.0)
-    order_id = _order(client, auth_headers, table, item).json()["id"]
+    order_a = _order(client, auth_headers, table, item).json()["id"]
     _set_price(client, auth_headers, item.id, 5000.0)
-    assert _order(client, auth_headers, table, item).status_code == 200  # 5000 line
-    lines = _details(client, auth_headers, order_id)["items"]
-    assert [i["subtotal"] for i in lines] == [3500.0, 5000.0]
+    order_b = _order(client, auth_headers, table, item).json()["id"]  # 5000 on new Order ID
+    assert order_b != order_a
+    assert _details(client, auth_headers, order_a)["items"][0]["subtotal"] == 3500.0
+    assert _details(client, auth_headers, order_b)["items"][0]["subtotal"] == 5000.0
 
+    line_a = _details(client, auth_headers, order_a)["items"][0]
     res = client.put(
-        f"/api/orders/{order_id}/items/{lines[0]['id']}/status",
+        f"/api/orders/{order_a}/items/{line_a['id']}/status",
         headers=auth_headers("cashier"), json={"status": "cancelled"},
     )
     assert res.status_code == 200, res.text
-    assert res.json()["total_amount"] == 5000.0  # 8500 - 3500 (its own price, not 5000)
+    assert res.json()["total_amount"] == 0.0  # cancelled its own 3500 line
+    assert _details(client, auth_headers, order_b)["total_amount"] == 5000.0
 
 
 def test_a_paid_order_and_the_reports_do_not_change_when_the_price_changes(

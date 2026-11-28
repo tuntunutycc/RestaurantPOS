@@ -150,3 +150,35 @@ def test_tables_list_returns_all_open_orders_for_same_table(
     assert rows.status_code == 200, rows.text
     ids = {o["id"] for o in rows.json() if o["table_id"] == table.id}
     assert ids == {first, second}
+
+
+def test_legacy_one_active_index_is_healed_on_second_submit(
+    client, db_session, auth_headers, seed_users
+):
+    """Old UNIQUE indexes must not block a second Order ID on the same table."""
+    from sqlalchemy import text
+
+    table, item = _seed(db_session)
+    waiter = auth_headers("waiter")
+    # Install legacy index while this table has no open orders (CREATE would fail
+    # if other tests already left duplicate open rows on some table_id).
+    bind = db_session.get_bind()
+    with bind.begin() as conn:
+        conn.execute(text("DROP INDEX IF EXISTS idx_one_active_order_per_table_id"))
+        # Only one open row per table_id exists yet — unique index can be built.
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX idx_one_active_order_per_table_id "
+                "ON orders(table_id) WHERE status IN ('open','dining') "
+                f"AND table_id = {int(table.id)}"
+            )
+        )
+
+    first = _submit(client, waiter, table.id, item.id)
+    assert first.status_code == 200, first.text
+
+    # submit_order drops the legacy index before insert — second Order ID succeeds.
+    second = _submit(client, waiter, table.id, item.id)
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] != first.json()["id"]
+

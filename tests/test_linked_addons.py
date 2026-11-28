@@ -416,22 +416,23 @@ def test_stale_client_price_is_replaced_by_the_live_target_price(client, db_sess
     db_session.query(MenuItem).filter(MenuItem.id == target.id).update({MenuItem.price: 950.0})
     db_session.commit()
     stale = _mod("Egg", 1.0, qty=2)  # the waiter's screen says 1, the stored fallback says 700
-    first = None
+    prior = None
     if path in ("add", "submit"):
-        first = _order(client, auth_headers, shop.table, shop.item(price=100.0), [])
-        assert first.status_code == 200, first.text
+        # Prior open order on the table (Order-ID bills: next submit is a *new* Order ID).
+        prior = _order(client, auth_headers, shop.table, shop.item(price=100.0), [])
+        assert prior.status_code == 200, prior.text
     table = shop.new_table() if path == "submit_new" else shop.table
     res = _order(client, auth_headers, table, holder["id"], [stale], path="submit" if path.startswith("submit") else "create")
     assert res.status_code == 200, res.text
     order_id = res.json()["id"]
-    if first is not None:
-        assert order_id == first.json()["id"]
+    if prior is not None:
+        assert order_id != prior.json()["id"]
+        assert float(db_session.get(Order, prior.json()["id"]).total_amount) == 100.0
     last_line = _line_mods(db_session, order_id)[-1]
     assert last_line == [{"name": "Egg", "price": 950.0, "group": GROUP, "quantity": 2, "linked_menu_item_id": target.id}]
-    # (holder 2000 + 2 x 950) for the new line
+    # (holder 2000 + 2 x 950) on this Order ID only
     new_total = float(db_session.get(Order, order_id).total_amount)
-    expected_new_line = 2000.0 + 2 * 950.0
-    assert new_total == pytest.approx(expected_new_line + (100.0 if first is not None else 0.0))
+    assert new_total == pytest.approx(2000.0 + 2 * 950.0)
 
 
 def test_override_price_is_used_and_free_override_is_zero(client, db_session, auth_headers):

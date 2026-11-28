@@ -259,17 +259,20 @@ def test_two_waiters_same_table_totals_consistent(file_client):
         results = list(pool.map(_submit, [w1, w2]))
 
     assert all(r.status_code == 200 for r in results), [r.text for r in results]
+    # Order-ID bills: each dine-in submit gets its own Order ID on the same table.
     order_ids = {r.json()["id"] for r in results}
-    assert len(order_ids) == 1
-    order_id = next(iter(order_ids))
-    details = file_client.get(
-        f"/api/orders/{order_id}/details",
-        headers=_pin(file_client, "2222", "c-same"),
+    assert len(order_ids) == 2
+    cashier = _pin(file_client, "2222", "c-same")
+    active = file_client.get(
+        f"/api/orders/active-by-table/{table_id}",
+        headers=cashier,
     )
-    assert details.status_code == 200, details.text
-    body = details.json()
-    assert len(body["items"]) == 2
-    assert float(body["total_amount"]) == 2000.0
+    assert active.status_code == 200, active.text
+    body = active.json()
+    assert isinstance(body, list)
+    assert {o["id"] for o in body} == order_ids
+    assert sum(float(o["total_amount"]) for o in body) == 2000.0
+    assert sum(len(o.get("items") or []) for o in body) == 2
 
 
 def test_double_checkout_race_only_one_paid(file_client):
@@ -330,13 +333,14 @@ def test_double_checkout_race_only_one_paid(file_client):
 
 def test_concurrent_stock_last_unit_one_wins(file_client):
     meta = file_client.meta
-    w = _pin(file_client, "1111", "w-stock")
-    # Two separate takeaway orders each wanting qty 1 of stock_qty=1
-    order_ids = []
-    for i in range(2):
-        res = file_client.post(
+    # Stock decrements at submit — only one of two concurrent claims for the last unit wins.
+    w1 = _pin(file_client, "1111", "w1-stock")
+    w2 = _pin(file_client, "1112", "w2-stock")
+
+    def _submit(headers):
+        return file_client.post(
             "/api/orders/submit",
-            headers=w,
+            headers=headers,
             json={
                 "table_id": None,
                 "order_type": "takeaway",
@@ -349,29 +353,9 @@ def test_concurrent_stock_last_unit_one_wins(file_client):
                 ],
             },
         )
-        assert res.status_code == 200, res.text
-        order_ids.append(res.json()["id"])
-
-    c1 = _pin(file_client, "2222", "c1-stock")
-    c2 = _pin(file_client, "2223", "c2-stock")
-
-    def _pay(order_id, headers):
-        return file_client.put(
-            f"/api/orders/{order_id}/checkout",
-            headers=headers,
-            json={
-                "payment_method": "cash",
-                "amount_tendered": 99999,
-                "issue_receipt": False,
-            },
-        )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futs = [
-            pool.submit(_pay, order_ids[0], c1),
-            pool.submit(_pay, order_ids[1], c2),
-        ]
-        results = [f.result() for f in as_completed(futs)]
+        results = [f.result() for f in as_completed([pool.submit(_submit, w1), pool.submit(_submit, w2)])]
 
     ok = [r for r in results if r.status_code == 200]
     bad = [r for r in results if r.status_code != 200]
