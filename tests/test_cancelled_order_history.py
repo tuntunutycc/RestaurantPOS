@@ -86,7 +86,7 @@ def test_cancel_stamps_actor_and_admin_can_list(
 def test_partial_cancel_paid_voucher_appears_in_cancelled_history(
     client, db_session, auth_headers, seed_users
 ):
-    """5-line bill: cancel 1, pay 4 → Cancelled filter shows partial + voided line."""
+    """5-line bill: cancel 1, pay 4 → both filters list all lines (void marked)."""
     zone = Zone(name="PC-Z")
     db_session.add(zone)
     db_session.flush()
@@ -162,9 +162,13 @@ def test_partial_cancel_paid_voucher_appears_in_cancelled_history(
     assert row["status"] == "paid"
     assert row["cancel_scope"] == "partial"
     assert row["cancelled_amount"] == 1000.0
-    assert len(row["items"]) == 1
-    assert row["items"][0]["item_status"] == "cancelled"
-    assert row["items"][0]["cancelled_by_name"] == seed_users["cashier"].username
+    assert len(row["items"]) == 5  # kept + voided so Admin sees which line was cancelled
+    voided = [i for i in row["items"] if i["item_status"] == "cancelled"]
+    kept = [i for i in row["items"] if i["item_status"] != "cancelled"]
+    assert len(voided) == 1
+    assert len(kept) == 4
+    assert voided[0]["cancelled_by_name"] == seed_users["cashier"].username
+    assert voided[0]["menu_item_name"] == "PC Item 0"
 
     paid_list = client.get(
         "/api/orders/daily-history?date=2026-11-27&status=paid",
@@ -174,7 +178,13 @@ def test_partial_cancel_paid_voucher_appears_in_cancelled_history(
     paid_rows = [o for o in paid_list.json()["orders"] if o["id"] == order_id]
     assert len(paid_rows) == 1
     assert paid_rows[0]["cancel_scope"] == "partial"
-    assert len(paid_rows[0]["items"]) == 4  # charged lines only
+    assert len(paid_rows[0]["items"]) == 5  # charged + voided lines
+    paid_voided = [i for i in paid_rows[0]["items"] if i["item_status"] == "cancelled"]
+    assert len(paid_voided) == 1
+    assert paid_voided[0]["cancelled_by_name"] == seed_users["cashier"].username
+
+    # Cancelled-filter grand total still counts void money only (not kept lines).
+    assert cancelled_list.json()["grand_total"] >= 1000.0
 
 
 def test_paid_history_default_unchanged(client, db_session, auth_headers):

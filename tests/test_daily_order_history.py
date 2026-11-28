@@ -103,10 +103,15 @@ def test_daily_history_lists_paid_with_modifiers_and_takeaway(
     assert body["grand_total"] == float(order.total_amount)
     row = body["orders"][0]
     assert row["id"] == order.id
-    assert len(row["items"]) == 2
+    assert row["cancel_scope"] == "partial"
+    # Partial void: kept lines + cancelled line (so Admin can see what was voided).
+    assert len(row["items"]) == 3
     take_line = next(i for i in row["items"] if i["is_takeaway"] is True)
     assert take_line["selected_modifiers"][0]["name"] == "ပဲကြော်"
-    assert any(i["is_takeaway"] is False for i in row["items"])
+    assert any(i["is_takeaway"] is False and i["item_status"] != "cancelled" for i in row["items"])
+    voided = [i for i in row["items"] if i["item_status"] == "cancelled"]
+    assert len(voided) == 1
+    assert voided[0]["menu_item_name"] == "Cancelled bowl"
 
 
 def test_daily_history_waiter_forbidden(client, auth_headers):
@@ -150,11 +155,13 @@ def test_daily_history_export_xlsx(client, db_session, auth_headers):
         "Cancelled By",
     )
     data_rows = [r for r in rows[1:] if r and r[0] == order.id]
-    assert len(data_rows) == 2
+    assert len(data_rows) == 3  # 2 kept + 1 cancelled
     # Item Details column index after Cancel Scope was inserted.
     details = " ".join(str(r[8]) for r in data_rows)
     assert "ပဲကြော်" in details
     assert "ပါဆယ်" in details
+    assert "Cancelled bowl" in details
+    assert any(r[3] == "partial" for r in data_rows)
 
 
 def test_order_history_page_routes():

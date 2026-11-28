@@ -305,19 +305,25 @@
             const note = item.note
               ? `<p class="mt-1 text-xs text-amber-700">Note: ${escapeHtml(item.note)}</p>`
               : '';
-            const cancelledMeta =
-              String(item.item_status || '').toLowerCase() === 'cancelled'
-                ? `<p class="mt-1 text-xs text-rose-700">Cancelled by: ${escapeHtml(item.cancelled_by_name || 'Unknown')}${
-                    item.cancelled_at ? ` · ${escapeHtml(formatTime(item.cancelled_at))}` : ''
-                  }</p>`
-                : '';
+            const isCancelled = String(item.item_status || '').toLowerCase() === 'cancelled';
+            const cancelledBadge = isCancelled
+              ? '<span class="ml-2 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">Cancelled</span>'
+              : '';
+            const cancelledMeta = isCancelled
+              ? `<p class="mt-1 text-xs text-rose-700">Cancelled by: ${escapeHtml(item.cancelled_by_name || 'Unknown')}${
+                  item.cancelled_at ? ` · ${escapeHtml(formatTime(item.cancelled_at))}` : ''
+                }</p>`
+              : '';
+            const boxClass = isCancelled
+              ? 'border border-rose-200 bg-rose-50/60 rounded-md p-3'
+              : 'border border-slate-200 rounded-md p-3';
             return `
-              <div class="border border-slate-200 rounded-md p-3">
+              <div class="${boxClass}">
                 <div class="flex justify-between gap-2">
-                  <div class="font-medium text-slate-800">${escapeHtml(item.menu_item_name)}${takeaway}</div>
+                  <div class="font-medium text-slate-800">${escapeHtml(item.menu_item_name)}${takeaway}${cancelledBadge}</div>
                   <div class="text-right shrink-0">
                     <div class="text-xs text-slate-500">Qty ${escapeHtml(item.quantity)}</div>
-                    <div class="font-semibold">${escapeHtml(formatMoney(item.subtotal))}</div>
+                    <div class="font-semibold${isCancelled ? ' line-through text-rose-700' : ''}">${escapeHtml(formatMoney(item.subtotal))}</div>
                   </div>
                 </div>
                 ${modsHtml}

@@ -65,23 +65,37 @@ def cancelled_amount(order: Order) -> float:
     )
 
 
+def _lines_in_id_order(order: Order) -> list[OrderItem]:
+    """Stable bill order so staff can see kept + voided lines together."""
+    return sorted(
+        list(order.order_items or []),
+        key=lambda oi: int(getattr(oi, "id", 0) or 0),
+    )
+
+
 def history_lines_for_order(
     order: Order, *, list_status: StatusFilter = "paid"
 ) -> list[OrderItem]:
     """Lines shown for a history list mode.
 
-    - ``paid``: non-cancelled lines (bill as charged)
-    - ``cancelled``: cancelled lines only (full void + partial void audit)
-    - ``all``: paid bills show active lines; fully cancelled bills show cancelled lines
+    - Fully cancelled bills: cancelled lines (all voided).
+    - Partial cancel (paid + some voids): **all** lines (kept + voided) so Admin
+      can see which item(s) the cashier cancelled — paid, cancelled, and all filters.
+    - Paid with no voids: active lines only.
     """
     normalized = (list_status or "paid").strip().lower() or "paid"
     status = str(getattr(order, "status", "") or "").strip().lower()
-    if normalized == "cancelled":
-        lines = cancelled_lines(order)
-        return lines or (list(order.order_items or []) if status == "cancelled" else [])
+    voids = cancelled_lines(order)
+
     if status == "cancelled":
-        lines = cancelled_lines(order)
-        return lines or list(order.order_items or [])
+        return voids or _lines_in_id_order(order)
+
+    # Paid / completed with partial voids → show full line list on every filter.
+    if voids:
+        return _lines_in_id_order(order)
+
+    if normalized == "cancelled":
+        return []
     return active_lines(order)
 
 
