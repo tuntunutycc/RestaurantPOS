@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-28 — Waiter UI: Cart + Submit under tables (right pane)
+
+### Summary
+Moved Cart / Submit Order from below the long menu list to the right pane under Zone & Table Selection so Submit stays reachable when the menu is large. IDs and order APIs unchanged.
+
+### Changed
+- `static/waiter.html` — layout only (menu left; tables + cart/submit right, sticky on desktop)
+
 ## 2026-11-28 — Align regression tests with Order-ID bills + stock-at-submit
 
 ### Summary
