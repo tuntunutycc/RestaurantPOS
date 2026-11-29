@@ -30,10 +30,10 @@
       </div>
     </div>
 
-    <!-- Dual independent scroll panes: left menu ≠ right tables/cart -->
-    <div id="waiter-main-grid" class="grid md:grid-cols-2 gap-4 md:gap-6 md:h-[calc(100vh-7rem)] md:min-h-[28rem] md:overflow-hidden items-stretch">
-      <!-- Pane 1: Menu — own scroll -->
-      <section id="waiter-pane-menu" class="order-2 md:order-1 rounded-xl border border-rose-100 bg-rose-50 p-3 md:p-4 flex flex-col min-h-0 md:overflow-hidden">
+    <!-- Mobile: page scroll Table → Menu → Cart. md+: dual panes (menu | tables+cart) with own scroll. -->
+    <div id="waiter-main-grid" class="flex flex-col gap-4 md:grid md:grid-cols-2 md:gap-6 md:h-[calc(100vh-7rem)] md:min-h-[28rem] md:overflow-hidden md:items-stretch">
+      <!-- Menu: mobile #2; desktop left column -->
+      <section id="waiter-pane-menu" class="order-2 rounded-xl border border-rose-100 bg-rose-50 p-3 md:p-4 flex flex-col min-h-0 md:overflow-hidden md:min-h-0">
         <div id="menu-order-context-bar"
           class="shrink-0 z-20 -mx-1 px-2 py-2 rounded-md border border-rose-200 bg-white/95 shadow-sm flex flex-wrap items-center justify-between gap-2 mb-3">
           <div class="text-sm text-slate-700 min-w-0">
@@ -44,9 +44,9 @@
             class="px-3 py-1.5 text-xs font-medium rounded border border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
             data-i18n="change_table">Change table</button>
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+        <div class="pr-1 md:min-h-0 md:flex-1 md:overflow-y-auto md:overscroll-contain">
           <h2 class="text-lg font-semibold text-slate-700 mb-3" data-i18n="menu">Menu</h2>
-          <div class="sticky top-0 z-10 bg-rose-50/95 pb-2 -mx-1 mb-3 overflow-x-auto rounded-md">
+          <div class="md:sticky md:top-0 z-10 bg-rose-50/95 pb-2 -mx-1 mb-3 overflow-x-auto rounded-md">
             <div id="category-tabs" class="flex gap-1 min-w-max">
               <!-- All / category tabs rendered by JS -->
             </div>
@@ -57,12 +57,13 @@
         </div>
       </section>
 
-      <!-- Pane 2: Tables → Cart (full lines) → Submit — own scroll -->
-      <section
-        id="waiter-pane-floor"
-        class="order-1 md:order-2 rounded-xl border border-emerald-100 bg-emerald-50 p-3 md:p-4 flex flex-col min-h-0 md:overflow-hidden"
-      >
-        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4 pr-1">
+      <!-- Right column on md+ (tables + cart share one scroll). On mobile `contents` so floor/cart keep their own order. -->
+      <div id="waiter-pane-right" class="contents md:flex md:flex-col md:gap-4 md:min-h-0 md:overflow-y-auto md:overscroll-contain">
+        <!-- Tables: mobile #1 -->
+        <section
+          id="waiter-pane-floor"
+          class="order-1 rounded-xl border border-emerald-100 bg-emerald-50 p-3 md:p-4"
+        >
           <div id="table-selection-panel">
             <h2 class="text-lg font-semibold text-slate-700 mb-2" data-i18n="zone_table_selection">Zone & Table Selection</h2>
             <div class="mb-3 overflow-x-auto">
@@ -88,7 +89,13 @@
               <span data-i18n="selected">Selected</span>: <span class="font-medium" data-i18n="none">None</span>
             </div>
           </div>
+        </section>
 
+        <!-- Cart + Submit: mobile #3 -->
+        <section
+          id="waiter-pane-cart"
+          class="order-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3 md:p-4"
+        >
           <div id="cart-sidebar" class="bg-white rounded-lg shadow p-4 flex flex-col border border-emerald-100">
             <div class="flex items-start justify-between gap-3 mb-3">
               <div>
@@ -134,8 +141,8 @@
               </button>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   </div>
 

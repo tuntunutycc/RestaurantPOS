@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-29 — Waiter mobile: Table → Menu → Cart (no nested scroll trap)
+
+### Summary
+Full menu/table data made phone/tablet show only Tables (Cart sat above Menu) and nested `overflow-y-auto` trapped touch scroll. Mobile now uses page scroll in order Table → Menu → Cart/Submit; `md+` keeps dual-pane independent scroll.
+
+### Changed
+- `static/waiter.html` — split cart pane; `contents` right wrapper for md+; overflow/overscroll gated to `md:`
+
 ## 2026-11-29 — QA audit plan + PrintJob wipe in shared-test helpers
 
 ### Summary
