@@ -3,7 +3,7 @@
 ## 2026-11-28 — Waiter UI: Cart + Submit under tables (right pane)
 
 ### Summary
-Moved Cart / Submit Order from below the long menu list to the right pane under Zone & Table Selection so Submit stays reachable when the menu is large. IDs and order APIs unchanged.
+Moved Cart / Submit Order from below the long menu list to the right pane under Zone & Table Selection so Submit stays reachable when the menu is large. IDs and order APIs unchanged. Right pane is viewport-sticky with Cart/Submit pinned; tables scroll inside the pane. On narrow screens tables/cart stack above the menu.
 
 ### Changed
 - `static/waiter.html` — layout only (menu left; tables + cart/submit right, sticky on desktop)
