@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from models import Category, MenuItem, Order, OrderItem, Table, Zone
+from models import Category, MenuItem, Order, OrderItem, PrintJob, Table, Zone
 from schemas import MENU_BACKUP_ARCHIVED_CATEGORY_NAME, MENU_BACKUP_FORMAT, MENU_BACKUP_VERSION
 
 BACKUP_URL = "/api/admin/menu-backup"
@@ -18,6 +18,7 @@ def wipe_menu(db_session):
     """Shared test DB: clear menu (+ order lines that block deletes) around each test."""
 
     def _wipe():
+        db_session.query(PrintJob).delete()
         db_session.query(OrderItem).delete()
         db_session.query(Order).delete()
         db_session.query(MenuItem).delete()

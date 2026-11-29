@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-29 — QA audit plan + PrintJob wipe in shared-test helpers
+
+### Summary
+Added `specs/qa-full-system-audit-plan.md` and executed P0–P9. Fixed a Shared StaticPool flake: bulk `Order` deletes left orphan `PrintJob` rows; SQLite reused order ids so snapshot receipt tests asserted against leftover kitchen slips (e.g. `CH Tea`).
+
+### Changed
+- `tests/test_item_sales_report.py`, `test_menu_stock.py`, `test_menu_sort_order.py`, `test_discount_voucher_filter.py`, `test_menu_backup.py` — delete `PrintJob` before orders
+- `tests/test_snapshot_first_names.py` — receipt assertion comment (create_order path has no kitchen slip)
+
+## 2026-11-29 — Money matrix audit (discount / tax / modifiers / payments)
+
+### Summary
+Added `tests/test_money_matrix_audit.py` covering plain/%/fixed discounts, tax on/off, takeaway base, modifiers, cash/KPay/MMQR/split, table settle voucher, cancel recompute, daily history + by-cashier report totals.
+
 ## 2026-11-28 — Waiter UI: Cart + Submit under tables (right pane)
 
 ### Summary

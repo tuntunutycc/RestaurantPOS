@@ -2,10 +2,11 @@
 
 from datetime import datetime
 
-from models import Category, MenuItem, Order, OrderItem, User
+from models import Category, MenuItem, Order, OrderItem, PrintJob, User
 
 
 def test_discount_filters_and_cashier(client, db_session, auth_headers, seed_users):
+    db_session.query(PrintJob).delete()
     db_session.query(OrderItem).delete()
     db_session.query(Order).delete()
     db_session.query(MenuItem).delete()

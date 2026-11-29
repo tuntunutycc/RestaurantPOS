@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from models import Category, MenuItem, Order, OrderItem, Table, Zone
+from models import Category, MenuItem, Order, OrderItem, PrintJob, Table, Zone
 
 
 @pytest.fixture()
 def wipe(db_session):
     def _wipe():
+        # Bulk Order deletes skip ORM cascade; orphan PrintJobs + SQLite id reuse
+        # would poison later print/snapshot assertions.
+        db_session.query(PrintJob).delete()
         db_session.query(OrderItem).delete()
         db_session.query(Order).delete()
         db_session.query(MenuItem).delete()

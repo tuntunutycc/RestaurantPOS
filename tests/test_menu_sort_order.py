@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from models import Category, MenuItem, Order, OrderItem
+from models import Category, MenuItem, Order, OrderItem, PrintJob
 
 
 @pytest.fixture()
 def wipe(db_session):
     def _wipe():
+        db_session.query(PrintJob).delete()
         db_session.query(OrderItem).delete()
         db_session.query(Order).delete()
         db_session.query(MenuItem).delete()

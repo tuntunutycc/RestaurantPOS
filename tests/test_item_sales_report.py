@@ -2,15 +2,22 @@
 
 from datetime import datetime
 
-from models import Category, MenuItem, Order, OrderItem
+from models import Category, MenuItem, Order, OrderItem, PrintJob
 
 
-def test_item_sales_day_and_trend(client, db_session, auth_headers):
+def _wipe_sales(db_session):
+    # Bulk Order deletes skip ORM cascade; orphan PrintJobs keep old order_ids and
+    # SQLite reuses those ids — later tests then inherit the wrong kitchen slips.
+    db_session.query(PrintJob).delete()
     db_session.query(OrderItem).delete()
     db_session.query(Order).delete()
     db_session.query(MenuItem).delete()
     db_session.query(Category).delete()
     db_session.commit()
+
+
+def test_item_sales_day_and_trend(client, db_session, auth_headers):
+    _wipe_sales(db_session)
 
     cat = Category(name="Drinks", printer_route="drinks")
     db_session.add(cat)
@@ -85,11 +92,7 @@ def test_item_sales_day_and_trend(client, db_session, auth_headers):
 
 
 def test_item_sales_excludes_cancelled_and_unpaid(client, db_session, auth_headers):
-    db_session.query(OrderItem).delete()
-    db_session.query(Order).delete()
-    db_session.query(MenuItem).delete()
-    db_session.query(Category).delete()
-    db_session.commit()
+    _wipe_sales(db_session)
 
     cat = Category(name="Soup", printer_route="food")
     db_session.add(cat)

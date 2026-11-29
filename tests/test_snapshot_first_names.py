@@ -133,7 +133,7 @@ def test_rename_does_not_change_checkout_response_history_and_receipt(client, db
     assert res.status_code == 200, res.text
     assert _names(res.json()["items"]) == [old]
 
-    # Receipt and kitchen slip were rendered from the sale-time name.
+    # create_order does not queue kitchen slips; checkout issues the receipt from the sale-time name.
     db_session.expire_all()
     jobs = db_session.query(PrintJob).filter(PrintJob.order_id == order_id).all()
     assert "receipt" in {j.kind for j in jobs}
