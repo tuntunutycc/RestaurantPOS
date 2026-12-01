@@ -392,6 +392,7 @@ let selectedOrderSubtotal = 0;
 let selectedOrderVisibleItems = [];
 /** @type {{ type: 'table'|'takeaway', id: number }|null} */
 let cashierCheckoutSource = null;
+let paymentInFlight = false;
 let cashierZones = [];
 let cashierActiveZoneId = null;
 let hourlyChart = null;
@@ -2825,6 +2826,7 @@ async function notifyCheckoutReceiptOutcome({ warning, issueReceipt, orderIds })
 document.getElementById('btn-process-payment').addEventListener('click', async () => {
   if (selectedOrderId == null) return;
   const btn = document.getElementById('btn-process-payment');
+  if (!btn || paymentInFlight || btn.disabled) return;
   const amountInput = document.getElementById('amount-tendered');
   const paymentMethodInput = document.getElementById('payment-method');
   const issueReceiptEl = document.getElementById('checkout-issue-receipt');
@@ -2879,6 +2881,7 @@ document.getElementById('btn-process-payment').addEventListener('click', async (
   const cashierName = getCurrentCashierName();
   if (cashierName) payload.cashier_name = cashierName;
 
+  paymentInFlight = true;
   btn.disabled = true;
   btn.textContent = t('processing', 'Processing...');
   try {
@@ -2917,6 +2920,7 @@ document.getElementById('btn-process-payment').addEventListener('click', async (
     console.error(e);
     await dialogAlert(t('payment_failed', 'Payment failed'), 'error', t('error', 'Error'));
   } finally {
+    paymentInFlight = false;
     btn.disabled = false;
     btn.textContent = t('confirm_payment', 'Confirm Payment');
   }
@@ -5636,10 +5640,48 @@ document.getElementById('btn-cancel-menu-edit')?.addEventListener('click', () =>
 });
 
 // —— Live updates via WebSocket (auto-refresh Cashier list when new batches arrive) ——
+function setCounterWsConnectionBanner(connected) {
+  let el = document.getElementById('ws-connection-banner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'ws-connection-banner';
+    el.setAttribute('role', 'status');
+    el.className =
+      'hidden fixed bottom-2 left-2 right-2 z-[9998] rounded-md px-3 py-2 text-sm font-medium text-center shadow-lg bg-amber-500 text-slate-900';
+    document.body.appendChild(el);
+  }
+  if (connected) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    el.dataset.state = 'connected';
+  } else {
+    el.classList.remove('hidden');
+    el.textContent = t('ws_reconnecting', 'Connection lost — reconnecting…');
+    el.dataset.state = 'reconnecting';
+  }
+}
+
+function bindCounterNetworkStatus() {
+  if (window.__posCounterNetworkBound) return;
+  window.__posCounterNetworkBound = true;
+  window.addEventListener('offline', () => {
+    setCounterWsConnectionBanner(false);
+    if (window.toast?.error) {
+      window.toast.error(t('network_offline', 'Network offline. Check Wi-Fi and try again.'));
+    }
+  });
+  window.addEventListener('online', () => {
+    if (window.toast?.info) {
+      window.toast.info(t('network_online', 'Network restored. Reconnecting…'));
+    }
+  });
+}
+
 function connectCounterWebSocket() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${location.host}/ws`;
   const ws = new WebSocket(wsUrl);
+  ws.onopen = () => setCounterWsConnectionBanner(true);
 
   ws.onmessage = (event) => {
     try {
@@ -5712,9 +5754,10 @@ function connectCounterWebSocket() {
   };
 
   ws.onclose = () => {
+    setCounterWsConnectionBanner(false);
     setTimeout(connectCounterWebSocket, 3000);
   };
-  ws.onerror = () => {};
+  ws.onerror = () => setCounterWsConnectionBanner(false);
 }
 
 // Initial load only when authenticated and role-allowed.
@@ -5728,6 +5771,7 @@ if (
   window.auth.getToken() &&
   ['cashier', 'admin', 'root'].includes(String(window.auth.getUser?.()?.role || '').toLowerCase())
 ) {
+  bindCounterNetworkStatus();
   loadUnpaidOrders();
   loadMenuData();
   connectCounterWebSocket();

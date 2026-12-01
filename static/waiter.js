@@ -33,6 +33,7 @@ let predefinedInstructions = [];
 let takeawayPromptResolver = null;
 let takeawayOrdersById = new Map();
 let takeawayPollTimer = null;
+let submitOrderInFlight = false;
 
 function t(key, fallback) {
   return window.i18n?.t?.(key) || fallback || key;
@@ -2179,6 +2180,7 @@ function bindSubmitOrder() {
 
   if (!submitBtn) return;
   submitBtn.addEventListener('click', async () => {
+    if (submitOrderInFlight || submitBtn.disabled) return;
     if (!activeOrderContext) {
       showError('Please select a table first, or choose New Takeaway Order.');
       return;
@@ -2206,6 +2208,7 @@ function bindSubmitOrder() {
     if (activeOrderContext.append_mode && activeOrderContext.source_order_id) {
       payload.order_id = Number(activeOrderContext.source_order_id);
     }
+    submitOrderInFlight = true;
     submitBtn.disabled = true;
     try {
       const data = await submitOrder(payload);
@@ -2237,6 +2240,8 @@ function bindSubmitOrder() {
       console.error(err);
       showError(err.message || t('failed_to_submit_order', 'Failed to submit order'));
       submitBtn.disabled = false;
+    } finally {
+      submitOrderInFlight = false;
     }
   });
 }
@@ -2346,9 +2351,45 @@ function handleRemoteOrderClosed(data) {
   queueRefresh();
 }
 
+function setWsConnectionBanner(connected) {
+  let el = document.getElementById('ws-connection-banner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'ws-connection-banner';
+    el.setAttribute('role', 'status');
+    el.className =
+      'hidden fixed bottom-2 left-2 right-2 z-[9998] rounded-md px-3 py-2 text-sm font-medium text-center shadow-lg bg-amber-500 text-slate-900';
+    document.body.appendChild(el);
+  }
+  if (connected) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    el.dataset.state = 'connected';
+  } else {
+    el.classList.remove('hidden');
+    el.textContent = t('ws_reconnecting', 'Connection lost — reconnecting…');
+    el.dataset.state = 'reconnecting';
+  }
+}
+
+function bindNetworkStatusToasts() {
+  if (window.__posNetworkStatusBound) return;
+  window.__posNetworkStatusBound = true;
+  window.addEventListener('offline', () => {
+    setWsConnectionBanner(false);
+    showError(t('network_offline', 'Network offline. Check Wi-Fi and try again.'));
+  });
+  window.addEventListener('online', () => {
+    if (window.toast?.info) {
+      window.toast.info(t('network_online', 'Network restored. Reconnecting…'));
+    }
+  });
+}
+
 function connectWebSocket() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  ws.onopen = () => setWsConnectionBanner(true);
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
@@ -2502,8 +2543,11 @@ function connectWebSocket() {
       console.error('WebSocket message error:', err);
     }
   };
-  ws.onclose = () => setTimeout(connectWebSocket, 3000);
-  ws.onerror = () => {};
+  ws.onclose = () => {
+    setWsConnectionBanner(false);
+    setTimeout(connectWebSocket, 3000);
+  };
+  ws.onerror = () => setWsConnectionBanner(false);
 }
 
 if (
@@ -2513,6 +2557,7 @@ if (
 ) {
   (async function init() {
     bindBackToDashboardNav();
+    bindNetworkStatusToasts();
     bindSubmitOrder();
     bindPrinterHealth();
     bindModifierModal();

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-01 — Chaos & reconciliation audit suite
+
+### Summary
+Adversarial 50-order shift reconciliation (zero money drift), OpenAPI fuzz (no 500s), Playwright rage-click/offline/Burmese overflow, and mocked print PNG previews under `test_artifacts/receipt_previews/`. Waiter/Counter now show a reconnecting banner on WS/network loss and guard Submit/Confirm against in-flight double taps.
+
+### Changed
+- `tests/test_pos_chaos_audit.py` — chaos / security / financial audit suite
+- `static/waiter.js` — `submitOrderInFlight`, `#ws-connection-banner`, offline toasts
+- `static/counter.js` — `paymentInFlight`, reconnect banner + network toasts
+- `specs/CHAOS_RECONCILIATION_AUDIT_REPORT_2026-12-01.md`
+- `.gitignore` — `test_artifacts/`
+
 ## 2026-12-01 — Principal QA gate: backend_full + Playwright UI E2E
 
 ### Summary
