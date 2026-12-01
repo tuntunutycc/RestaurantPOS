@@ -109,6 +109,7 @@ Each slip must include:
 
 ### FR-13: Font Handling
 - Image rendering should use a configured or bundled Myanmar-capable font when available.
+- Image density (80mm / `576` px default): body font ~22px, tighter line gap/padding than the original 28px layout so Myanmar image slips print faster without switching to Text mode.
 - Bundled font discovery must support `assets/fonts/` and `static/fonts/` so deployments can work without `.env` font paths.
 - Preferred bundled filename: `Pyidaungsu.ttf` (fallback: `NotoSansMyanmar-Regular.ttf`).
 - Repository includes `assets/fonts/NotoSansMyanmar-Regular.ttf` and its OFL license; place `Pyidaungsu.ttf` in `assets/fonts/` to use it as the default Myanmar image font.

@@ -280,6 +280,31 @@ def test_image_renderer_mixed_script_output_is_non_empty():
     assert image.histogram()[0] > 0
 
 
+def test_image_renderer_80mm_slip_stays_compact_for_speed():
+    """Tighter font/gaps keep 80mm image rasters shorter (faster thermal draw)."""
+    from services.printing.image_renderer import render_ticket_image
+    from services.printing.ticket import build_escpos_raster_payload
+
+    ticket = (
+        "=== KITCHEN TICKET ===\n"
+        "Route: food\n"
+        "Table: 4\n"
+        "Order: #80\n"
+        "Waiter: mgmg\n"
+        "Time: 2026-12-01 14:30\n"
+        "---------------------------------\n"
+        "1x မုန့်ဟင်းခါး\n"
+        "   *** Note: အချိုလျှော့ ***\n"
+    )
+    image = render_ticket_image(ticket, paper_width_px=576)
+    payload = build_escpos_raster_payload(image)
+    assert image.size[0] == 576
+    # Pre-tune (font 28 / gap 8 / pad 16) was ~320px tall for this slip; keep a margin.
+    assert image.size[1] < 280
+    assert image.histogram()[0] > 0
+    assert len(payload) > 100
+
+
 def test_bundled_print_fonts_are_loadable():
     bundled_fonts = [
         "assets/fonts/NotoSansMyanmar-Regular.ttf",

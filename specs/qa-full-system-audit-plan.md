@@ -50,3 +50,12 @@ Run P0→P7 as grouped pytest commands, then P8 browser smoke, then P9 full suit
 | P5–P7 | pass | Print mocked / concurrency / military+cross |
 | P8 | pass | Waiter dual-scroll panes present; table→cart→submit created `orders.id=45` `open` 1801.8; Counter loads for cashier |
 | P9 | **783 passed, 0 failed** | `pytest tests/ -q` (~81s) |
+
+## Results (2026-12-01 re-audit)
+
+| Tier | Result | Notes |
+|------|--------|-------|
+| P0–P7 | pass | Covered by full suite |
+| P8 | pass | Waiter: panes + Add More → cart → Submit; Counter: billing opens multi Order IDs + Cancel Item; Kitchen slip `per_item`/`combined` present; `printJobs` loaded |
+| Live API smoke | **25/25 product checks pass** | PIN login, Order-ID×3, sibling cancel keeps table occupied (DB), waiter cancel 403, table settle + voucher, double-pay blocked, takeaway, partial cancel; one smoke assertion bug on nested `tables/grid` shape (not a product fail) |
+| P9 | **785 passed, 0 failed** | `pytest tests/ -q` (~80s); includes cancel-sibling Order-ID regressions |

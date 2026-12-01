@@ -20,7 +20,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DELAY_SECONDS = 1.0
+DEFAULT_DELAY_SECONDS = 0.5
 
 Work = Callable[[], Awaitable[Any]]
 

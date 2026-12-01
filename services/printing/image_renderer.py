@@ -17,13 +17,15 @@ from services.printing.ticket import banner_text, is_banner_line
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_FONT_SIZE = 28
-LINE_GAP_PX = 8
+# Tuned for 80mm image-mode speed: smaller raster → less ESC/POS data + faster
+# thermal draw, while keeping Myanmar kitchen slips readable.
+DEFAULT_FONT_SIZE = 22
+LINE_GAP_PX = 4
 # Banner lines (e.g. "COPY 2 / 3"): white text on a full-width black bar.
-BANNER_FONT_SIZE = 60
-BANNER_PADDING_Y_PX = 16
-PADDING_X_PX = 18
-PADDING_Y_PX = 16
+BANNER_FONT_SIZE = 44
+BANNER_PADDING_Y_PX = 10
+PADDING_X_PX = 12
+PADDING_Y_PX = 10
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_FONT_DIRS = (
     PROJECT_ROOT / "assets" / "fonts",

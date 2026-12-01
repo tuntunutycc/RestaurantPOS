@@ -768,12 +768,14 @@ def test_copy_banner_in_escpos_text_is_double_size_reversed_and_reset():
 
 
 def test_copy_banner_in_image_mode_is_a_full_width_black_bar():
+    from services.printing import image_renderer as ir
+
     with_banner = render_ticket_image(_copy_slip(), paper_width_px=576)
     without = render_ticket_image(_copy_slip().split("\n", 1)[1], paper_width_px=576)
     assert with_banner.size[0] == without.size[0] == 576
     banner_height = with_banner.size[1] - without.size[1]
-    # Taller than two normal text lines: clearly bigger than anything else on the slip.
-    assert banner_height >= 70
+    # Still clearly taller than a normal body line after the compact image denseness tune.
+    assert banner_height >= ir.DEFAULT_FONT_SIZE * 2
 
     def black_share(image, top, bottom):
         region = image.crop((0, top, image.size[0], bottom)).convert("L")
@@ -782,13 +784,14 @@ def test_copy_banner_in_image_mode_is_a_full_width_black_bar():
 
     # Inside the banner most pixels are black (white text on a black bar) and
     # the bar reaches both paper edges; ordinary text rows are mostly white.
-    top = 16 + 4
-    assert black_share(with_banner, top, top + 40) > 0.6
-    edge_columns = with_banner.crop((0, top, 4, top + 40)).convert("L").getdata()
+    top = ir.PADDING_Y_PX + 2
+    band = min(40, max(banner_height - 4, 20))
+    assert black_share(with_banner, top, top + band) > 0.6
+    edge_columns = with_banner.crop((0, top, 4, top + band)).convert("L").getdata()
     assert all(value < 128 for value in edge_columns)
-    right_columns = with_banner.crop((572, top, 576, top + 40)).convert("L").getdata()
+    right_columns = with_banner.crop((572, top, 576, top + band)).convert("L").getdata()
     assert all(value < 128 for value in right_columns)
-    assert black_share(without, top, top + 40) < 0.3
+    assert black_share(without, top, top + band) < 0.3
 
 
 def test_file_backend_writes_copy_banner_without_the_marker(

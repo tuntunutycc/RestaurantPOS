@@ -38,7 +38,7 @@ One row per slip.
 
 ## FR-PQ2: Queue and worker
 - `asyncio.Queue` + one worker task per printer target (`lan:host:port`, `windows:queue`, `file:route`), created on first use.
-- A worker sends one slip at a time and then waits `PRINT_QUEUE_DELAY_SECONDS` (default `1.0`, `0` disables the pause) before the next slip for that printer.
+- A worker sends one slip at a time and then waits `PRINT_QUEUE_DELAY_SECONDS` (default `0.5`, `0` disables the pause) before the next slip for that printer. Raise toward `1.0` if the shop’s thermal printer still drops tickets.
 - Different printers work in parallel.
 - Started in the FastAPI lifespan, stopped on shutdown.
 - Each worker run uses its own DB session.

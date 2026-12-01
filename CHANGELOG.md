@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-01 — Faster 80mm Image-mode slips (Myanmar kept)
+
+### Summary
+Image mode stays required for correct Myanmar on thermal printers, but each slip’s raster is shorter: smaller body/banner fonts and tighter padding/line gaps. Same 80mm (`576` px) width; Text mode unchanged.
+
+### Changed
+- `services/printing/image_renderer.py` — font 28→22, banner 60→44, reduced gaps/padding
+
+## 2026-12-01 — Print queue delay 0.5s (failed slips still Retry in UI)
+
+### Summary
+Inter-slip pause default is now **0.5 s** (was 1 s) so kitchen tickets come out faster while still serializing per printer. Detectable send failures already surface as **Print failed** on Waiter/Counter with per-order **Retry** (`static/print-jobs.js`).
+
+### Changed
+- `.env` / `.env.example` — `PRINT_QUEUE_DELAY_SECONDS=0.5`
+- `services/printing/print_queue.py` — default delay `0.5`
+- Specs + `tests/test_print_queue.py` delay parsing expectations
+
 ## 2026-12-01 — Cancel one Order ID no longer voids the whole table bill
 
 ### Summary

@@ -337,7 +337,7 @@ def test_stop_releases_callers_still_waiting():
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(None, 1.0), ("", 1.0), ("2.5", 2.5), ("0", 0.0), ("-3", 0.0), ("abc", 1.0)],
+    [(None, 0.5), ("", 0.5), ("2.5", 2.5), ("0", 0.0), ("-3", 0.0), ("abc", 0.5)],
 )
 def test_delay_from_env(monkeypatch, raw, expected):
     if raw is None:
