@@ -182,3 +182,80 @@ def test_legacy_one_active_index_is_healed_on_second_submit(
     assert second.status_code == 200, second.text
     assert second.json()["id"] != first.json()["id"]
 
+
+def test_cancel_one_of_three_order_ids_keeps_siblings_and_table_occupied(
+    client, db_session, auth_headers, seed_users
+):
+    """Cancel last line of one Order ID must not void sibling Order IDs or free the table."""
+    table, item = _seed(db_session)
+    waiter = auth_headers("waiter")
+    cashier = auth_headers("cashier")
+    a = _submit(client, waiter, table.id, item.id).json()
+    b = _submit(client, waiter, table.id, item.id).json()
+    c = _submit(client, waiter, table.id, item.id).json()
+    assert len({a["id"], b["id"], c["id"]}) == 3
+
+    details_a = client.get(f"/api/orders/{a['id']}/details", headers=cashier)
+    assert details_a.status_code == 200, details_a.text
+    line_id = details_a.json()["items"][0]["id"]
+
+    cancel = client.put(
+        f"/api/orders/{a['id']}/items/{line_id}/status",
+        headers=cashier,
+        json={"status": "cancelled"},
+    )
+    assert cancel.status_code == 200, cancel.text
+    assert cancel.json()["status"] == "cancelled"
+
+    db_session.expire_all()
+    assert db_session.query(Order).filter(Order.id == a["id"]).one().status == "cancelled"
+    assert db_session.query(Order).filter(Order.id == b["id"]).one().status == "open"
+    assert db_session.query(Order).filter(Order.id == c["id"]).one().status == "open"
+    assert db_session.query(Table).filter(Table.id == table.id).one().status == "occupied"
+
+    active = client.get(f"/api/orders/active-by-table/{table.id}", headers=cashier)
+    assert active.status_code == 200, active.text
+    assert {o["id"] for o in active.json()} == {b["id"], c["id"]}
+
+
+def test_cancel_one_line_of_three_on_same_order_leaves_others_active(
+    client, db_session, auth_headers, seed_users
+):
+    """Three lines on one Order ID: cancel one → only that line cancelled."""
+    table, item = _seed(db_session)
+    waiter = auth_headers("waiter")
+    cashier = auth_headers("cashier")
+    created = client.post(
+        "/api/orders/submit",
+        headers=waiter,
+        json={
+            "table_id": table.id,
+            "order_type": "dine_in",
+            "items": [
+                {"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []},
+                {"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []},
+                {"menu_item_id": item.id, "quantity": 1, "selected_modifiers": []},
+            ],
+        },
+    )
+    assert created.status_code == 200, created.text
+    order_id = created.json()["id"]
+    details = client.get(f"/api/orders/{order_id}/details", headers=cashier).json()
+    assert len(details["items"]) == 3
+    cancel_id = details["items"][0]["id"]
+    keep_ids = {details["items"][1]["id"], details["items"][2]["id"]}
+
+    cancel = client.put(
+        f"/api/orders/{order_id}/items/{cancel_id}/status",
+        headers=cashier,
+        json={"status": "cancelled"},
+    )
+    assert cancel.status_code == 200, cancel.text
+    body = cancel.json()
+    assert body["status"] == "open"
+    by_id = {i["id"]: i for i in body["items"]}
+    assert by_id[cancel_id]["item_status"] == "cancelled"
+    assert {by_id[i]["item_status"] for i in keep_ids} == {"pending"}
+    db_session.expire_all()
+    assert db_session.query(Table).filter(Table.id == table.id).one().status == "occupied"
+

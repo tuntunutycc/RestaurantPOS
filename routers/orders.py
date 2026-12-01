@@ -148,7 +148,8 @@ def _order_has_non_cancelled_items(order: Order) -> bool:
 
 def _release_table_if_order_fully_cancelled(db: Session, order: Order) -> tuple[Table | None, bool]:
     """
-    When every line item is cancelled, finalize the order and free the table.
+    When every line item is cancelled, finalize the order and free the table
+    only if no sibling unpaid Order IDs remain on that table.
     Returns (released_table, order_auto_cancelled).
     """
     if _order_has_non_cancelled_items(order):
@@ -174,6 +175,10 @@ def _release_table_if_order_fully_cancelled(db: Session, order: Order) -> tuple[
     if status_value == "available":
         return None, order_auto_cancelled
 
+    # Order-ID bills: other submits on the same table must keep it occupied.
+    if _table_has_other_open_orders(db, int(table.id), {int(order.id)}):
+        return None, order_auto_cancelled
+
     table.status = "available"
     return table, order_auto_cancelled
 
@@ -194,7 +199,7 @@ def _stamp_line_cancelled(oi: OrderItem, actor: User | None) -> None:
 def _cancel_order_items_and_release_table(
     db: Session, order: Order, actor: User | None = None
 ) -> Table | None:
-    """Mark all items cancelled, finalize order, and release dine-in table."""
+    """Mark all items cancelled, finalize order, and release dine-in table if alone."""
     for oi in order.order_items or []:
         _stamp_line_cancelled(oi, actor)
 
@@ -212,6 +217,9 @@ def _cancel_order_items_and_release_table(
 
     status_value = getattr(table.status, "value", table.status)
     if status_value == "available":
+        return None
+
+    if _table_has_other_open_orders(db, int(table.id), {int(order.id)}):
         return None
 
     table.status = "available"

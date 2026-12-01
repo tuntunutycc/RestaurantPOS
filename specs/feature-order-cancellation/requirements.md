@@ -16,14 +16,14 @@ Whole-order cancellation is achieved by cancelling every line item (or when the 
 2. Set line `item_status = cancelled`
 3. Recalculate `order.total_amount` (excludes cancelled lines) unless order is `paid`
 4. **Auto-clear:** If **zero non-cancelled items remain** → set `order.status = cancelled`
-5. If `table_id` is set → set table `status = available` (dine-in)
+5. If `table_id` is set → set table `status = available` **only when no sibling unpaid Order IDs remain** on that table (Order-ID bills)
 6. If `table_id` is **null** (takeaway) → order drops from `GET /api/orders/active-takeaways`
 7. WebSocket: `order_cancelled`, `order_updated`, `table_grid_updated` / `table_status_changed` (dine-in), `takeaways_updated` (takeaway)
 
 ## FR-C4: Auto-clear when last active item is cancelled
 When admin/cashier cancels items one-by-one and the **last active line** is cancelled:
 - Root order transitions to `status = cancelled`
-- **Dine-in:** linked table becomes `available`; table grid refreshes
+- **Dine-in:** linked table becomes `available` only if no other unpaid open/dining orders remain on that table; otherwise table stays occupied and sibling Order IDs stay on the bill
 - **Takeaway:** order is removed from active takeaway lists immediately (API + WebSocket)
 
 ## FR-C1: Cashier / admin UX

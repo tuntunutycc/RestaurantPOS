@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-01 — Cancel one Order ID no longer voids the whole table bill
+
+### Summary
+With Order-ID bills (multiple unpaid orders per table), cancelling the last line of **one** Order ID incorrectly freed the table and the cashier WS/UI cleared the whole merged checkout — sibling items looked cancelled. Server now keeps the table occupied while siblings remain; cashier reloads the remaining bill.
+
+### Changed
+- `routers/orders.py` — `_release_table_if_order_fully_cancelled` / `_cancel_order_items_and_release_table` use `_table_has_other_open_orders`
+- `static/counter.js` — snapshot checkout source before cancel; reload sibling Order IDs on remote close
+- `tests/test_order_id_bills.py` — sibling-cancel + single-order partial-cancel regressions
+- `specs/feature-order-cancellation/requirements.md`, `specs/feature-order-id-bills/validation.md`
+
 ## 2026-12-01 — Waiter table details show all open Order IDs
 
 ### Summary

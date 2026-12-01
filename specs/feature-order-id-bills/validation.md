@@ -6,6 +6,7 @@
 - [ ] Table checkout pays all; shared voucher; table available
 - [ ] Receipt contains Order # sections + Cashier
 - [ ] Single checkout leaves table occupied if sibling unpaid orders remain
+- [ ] Cancel last line of one Order ID leaves sibling Order IDs open and table occupied
 - [ ] Double-pay / cancel still sound
 - [ ] Takeaway append still works
 

@@ -2414,22 +2414,60 @@ function clearCheckoutSelection() {
   });
 }
 
+async function reloadCashierTableBill(tableSource) {
+  if (!tableSource || tableSource.type !== 'table' || tableSource.id == null) {
+    clearCheckoutSelection();
+    return;
+  }
+  try {
+    const summaries = await fetchActiveOrdersByTable(tableSource.id);
+    if (!summaries.length) {
+      clearCheckoutSelection();
+      return;
+    }
+    const details = await Promise.all(
+      summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
+    );
+    selectOrder(mergeOrdersForCheckout(details), {
+      ...tableSource,
+      orderIds: details.map((d) => d.id),
+    });
+  } catch {
+    clearCheckoutSelection();
+  }
+}
+
 function handleRemoteOrderClosed(data) {
   if (!data) return;
   const status = String(data.status || '').toLowerCase();
   const orderId = data.order_id != null ? data.order_id : data.id;
   loadUnpaidOrders();
-  if (
-    orderId != null &&
-    selectedOrderId != null &&
-    Number(orderId) === Number(selectedOrderId) &&
-    (status === 'cancelled' || status === 'paid')
-  ) {
-    clearCheckoutSelection();
+  if (status !== 'cancelled' && status !== 'paid') return;
+  if (orderId == null) return;
+
+  const closedId = Number(orderId);
+  const source = cashierCheckoutSource;
+  const trackedIds = Array.isArray(source?.orderIds) && source.orderIds.length
+    ? source.orderIds.map(Number)
+    : (selectedOrderId != null ? [Number(selectedOrderId)] : []);
+  if (!trackedIds.includes(closedId)) return;
+
+  const remaining = trackedIds.filter((id) => id !== closedId);
+  if (remaining.length && source?.type === 'table' && source.id != null) {
+    // One Order ID closed on a multi-order table bill — keep sibling lines visible.
+    reloadCashierTableBill({ ...source, orderIds: remaining });
+    return;
   }
+  clearCheckoutSelection();
 }
 
 async function cancelCashierOrderItem(orderId, itemId) {
+  // Snapshot before await — WS order_cancelled can clear cashierCheckoutSource mid-flight.
+  const tableSource = cashierCheckoutSource?.type === 'table'
+    ? { ...cashierCheckoutSource, orderIds: Array.isArray(cashierCheckoutSource.orderIds)
+        ? [...cashierCheckoutSource.orderIds]
+        : undefined }
+    : null;
   const res = await fetch(`${API_BASE}/api/orders/${orderId}/items/${itemId}/status`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...window.auth.getAuthHeaders() },
@@ -2443,30 +2481,11 @@ async function cancelCashierOrderItem(orderId, itemId) {
   }
   if (window.toast) window.toast.success(t('cancelled', 'Cancelled'));
   const status = String(data.status || '').toLowerCase();
-  const tableSource = cashierCheckoutSource?.type === 'table' ? cashierCheckoutSource : null;
   if (status === 'cancelled') {
     if (tableSource?.id != null) {
-      try {
-        const summaries = await fetchActiveOrdersByTable(tableSource.id);
-        if (!summaries.length) {
-          clearCheckoutSelection();
-          loadUnpaidOrders();
-          return data;
-        }
-        const details = await Promise.all(
-          summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
-        );
-        selectOrder(mergeOrdersForCheckout(details), {
-          ...tableSource,
-          orderIds: details.map((d) => d.id),
-        });
-        loadUnpaidOrders();
-        return data;
-      } catch {
-        clearCheckoutSelection();
-        loadUnpaidOrders();
-        return data;
-      }
+      await reloadCashierTableBill(tableSource);
+      loadUnpaidOrders();
+      return data;
     }
     clearCheckoutSelection();
     loadUnpaidOrders();
@@ -2474,16 +2493,9 @@ async function cancelCashierOrderItem(orderId, itemId) {
   }
   // Single-order refresh, or reload whole table bill when settling multiple Order IDs.
   if (tableSource?.id != null && (tableSource.orderIds?.length || 0) > 1) {
-    const summaries = await fetchActiveOrdersByTable(tableSource.id);
-    const details = await Promise.all(
-      summaries.map((s) => fetchOrderDetailsForCheckout(s.id))
-    );
-    selectOrder(mergeOrdersForCheckout(details), {
-      ...tableSource,
-      orderIds: details.map((d) => d.id),
-    });
+    await reloadCashierTableBill(tableSource);
   } else {
-    selectOrder(data, cashierCheckoutSource);
+    selectOrder(data, tableSource || cashierCheckoutSource);
   }
   loadUnpaidOrders();
   return data;

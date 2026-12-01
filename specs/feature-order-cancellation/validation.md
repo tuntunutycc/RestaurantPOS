@@ -9,7 +9,7 @@ PYTHONPATH=. pytest -q
 
 | # | Scenario | Expected |
 |---|----------|----------|
-| 1 | Cancel dine-in item via `PUT .../items/{id}/status` | Line `cancelled`; table freed when last item |
+| 1 | Cancel dine-in item via `PUT .../items/{id}/status` | Line `cancelled`; table freed when last item **and** no sibling unpaid Order IDs |
 | 3 | Cancel takeaway item (`table_id` null) | **200**; line `cancelled`; order auto-cleared from active list |
 | 3 | Checkout excludes cancelled lines from total | Net total correct |
 | 4 | Partial cancel: Cancelled + Paid history each return all lines | Voided line marked; kept lines present; `cancelled_amount` / grand total still void-only |
