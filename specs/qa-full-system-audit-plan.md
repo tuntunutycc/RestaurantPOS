@@ -59,3 +59,11 @@ Run P0→P7 as grouped pytest commands, then P8 browser smoke, then P9 full suit
 | P8 | pass | Waiter: panes + Add More → cart → Submit; Counter: billing opens multi Order IDs + Cancel Item; Kitchen slip `per_item`/`combined` present; `printJobs` loaded |
 | Live API smoke | **25/25 product checks pass** | PIN login, Order-ID×3, sibling cancel keeps table occupied (DB), waiter cancel 403, table settle + voucher, double-pay blocked, takeaway, partial cancel; one smoke assertion bug on nested `tables/grid` shape (not a product fail) |
 | P9 | **785 passed, 0 failed** | `pytest tests/ -q` (~80s); includes cancel-sibling Order-ID regressions |
+
+## Results (2026-12-01 principal QA — mocked print + Playwright)
+
+| Tier | Result | Notes |
+|------|--------|-------|
+| Backend full | pass | `tests/test_pos_backend_full.py` (12) — RBAC, snapshots, money, stock race, WS, builders |
+| UI E2E | pass | `tests/test_pos_ui_e2e.py` (6) — Desktop/Tablet/Mobile, takeaway, cashier print mocked, dual-context WS |
+| P9 | **807 passed, 0 failed, 0 skipped** | Full report: `specs/QA_AUDIT_REPORT_2026-12-01.md` |

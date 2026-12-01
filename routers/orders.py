@@ -34,7 +34,9 @@ from services.printing.print_jobs import (
     job_to_dict,
     list_failed_jobs,
     list_order_jobs,
+    receipt_warning_for_job,
     requeue_failed_jobs,
+    wait_for_job_terminal,
 )
 from schemas import (
     MAX_MENU_MONEY,
@@ -1985,8 +1987,8 @@ async def checkout_order(
                 money["breakdown_discount_total"] + discount_amount
             )
             receipt_tax = money["breakdown_tax_total"]
-            # Record + queue the receipt; do not wait for the printer. A failed
-            # print becomes print_status='failed' + WebSocket `print_job_updated`.
+            # Record + queue the receipt. Briefly wait so a fast LAN/Windows
+            # failure can populate warning; payment is already committed.
             receipt_job = create_receipt_job(
                 db,
                 order_id=order.id,
@@ -2014,6 +2016,8 @@ async def checkout_order(
             )
             db.commit()
             await enqueue_print_jobs(db, [receipt_job.id])
+            finished = await wait_for_job_terminal(db, receipt_job.id)
+            warning = receipt_warning_for_job(finished)
         except Exception as exc:
             db.rollback()
             reason = str(exc).strip() or exc.__class__.__name__
@@ -2285,6 +2289,8 @@ async def checkout_orders_by_table(
             )
             db.commit()
             await enqueue_print_jobs(db, [receipt_job.id])
+            finished = await wait_for_job_terminal(db, receipt_job.id)
+            warning = receipt_warning_for_job(finished)
         except Exception as exc:
             db.rollback()
             reason = str(exc).strip() or exc.__class__.__name__

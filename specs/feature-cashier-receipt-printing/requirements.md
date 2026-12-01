@@ -43,10 +43,12 @@ The shop name, address, phone, thank-you line and footer note on the receipt are
 2. If `issue_receipt`:
    - Resolve target: `printer_id` → that cashier `Printer`, else first active `role=cashier`
    - Build receipt text … render … send (file or TCP 3s)
-3. Return **`200`** without waiting for the printer (see `specs/feature-print-queue/`)
+3. Return **`200`** after queuing the receipt (payment already committed; see `specs/feature-print-queue/`)
    - The receipt is stored as a `print_jobs` row and queued for its printer
+   - Checkout briefly waits (~5s) for that job to become `printed` or `failed`
    - A failed print sets `print_status='failed'` + `error_message` (real cause: unreachable host, missing Windows queue name, spooler error, …), is broadcast as `print_job_updated`, and is written to `logs/printing/print.log`
-   - `warning` = `Receipt was not printed: <reason>` only when the receipt could not be queued at all
+   - `warning` = `Receipt was not printed: <reason>` when the receipt could not be queued **or** the waited job ends `failed`
+   - If the job is still `pending` after the wait, `warning` stays empty; FR-PQ5 / Print failed UI covers late failures
 
 ## FR-CR4: Shop name
 - `SHOP_NAME` env var; fallback **`My Restaurant`**
@@ -55,8 +57,9 @@ The shop name, address, phone, thank-you line and footer note on the receipt are
 - Check Out pane / cashier header: printer `<select id="cashier-printer-select">` + Print Receipt checkbox
 - Persist selection in `localStorage.selectedCashierPrinterId`
 - Checkout body includes `printer_id` when printing
-- On success + `warning`: toast shows the translated notice **plus** the server `warning` text; no browser `window.print()`
-- A receipt that fails to print: toast + **Print failed (N)** button with **Retry** (`static/print-jobs.js`)
+- On success + `warning`: dialog shows payment OK but receipt failed (server `warning` text + retry hint); no browser `window.print()`
+- If no `warning` but Print Receipt was on: success dialog, then a short client recheck of the order’s receipt job; on `failed`, the same receipt-failed dialog
+- Always refresh **Print failed (N)** after pay; Retry remains on that list (`static/print-jobs.js`)
 
 ## FR-CR6: Line-level takeaway marker
 - When a receipt line has `is_takeaway=true`, append ` (ပါဆယ်)` to the item name on the same line. See `specs/feature-menu-pricing/` FR-P6.

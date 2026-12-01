@@ -542,7 +542,8 @@ def test_checkout_queues_receipt_and_waiter_cannot_reprint_it(
     )
     assert checkout.status_code == 200, checkout.text
     paid = checkout.json()
-    assert (paid["status"], paid["warning"]) == ("paid", None)
+    assert paid["status"] == "paid"
+    assert paid["warning"] == "Receipt was not printed: Connection refused"
     assert (paid["total_amount"], paid["change_amount"]) == (3000.0, 2000.0)
 
     receipt = [j for j in _jobs(db_session, order_id) if j.kind == "receipt"]

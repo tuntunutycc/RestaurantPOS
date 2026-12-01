@@ -243,9 +243,10 @@ def test_checkout_windows_missing_queue_soft_fails(
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["status"] == "paid"
-        # The cashier must see why nothing printed, not a generic "offline":
-        # the reason is recorded on the receipt's print job.
-        assert body["warning"] is None
+        # Checkout waits briefly so Windows missing-queue shows up as ``warning``
+        # (payment still succeeds); job row keeps the actionable queue message.
+        assert body["warning"]
+        assert "queue" in body["warning"].lower()
         jobs = client.get(
             f"/api/orders/{order.id}/print-jobs", headers=auth_headers("cashier")
         ).json()

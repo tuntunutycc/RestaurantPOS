@@ -255,6 +255,9 @@ async function initCashierPrinterSelect() {
       opt.value = '';
       opt.textContent = 'Default';
       select.appendChild(opt);
+      // Stale ids from a deleted/inactive cashier printer must not survive —
+      // checkout would 400 before payment when Print Receipt is on.
+      localStorage.removeItem(CASHIER_PRINTER_STORAGE_KEY);
       return;
     }
     printers.forEach((p) => {
@@ -267,6 +270,8 @@ async function initCashierPrinterSelect() {
     applyStored();
     if (select.value) {
       localStorage.setItem(CASHIER_PRINTER_STORAGE_KEY, select.value);
+    } else {
+      localStorage.removeItem(CASHIER_PRINTER_STORAGE_KEY);
     }
   } catch (e) {
     console.error('Failed to load cashier printers', e);
@@ -275,7 +280,14 @@ async function initCashierPrinterSelect() {
 
 function getSelectedCashierPrinterId() {
   const select = document.getElementById('cashier-printer-select');
-  if (select && select.value) return Number(select.value);
+  // Once the select exists, trust only its current option list. Falling back to
+  // localStorage after an empty/"Default" value re-sent deleted printer ids and
+  // blocked checkout with "Invalid or inactive cashier printer".
+  if (select) {
+    const value = String(select.value || '').trim();
+    if (value && /^\d+$/.test(value)) return Number(value);
+    return null;
+  }
   const stored = localStorage.getItem(CASHIER_PRINTER_STORAGE_KEY);
   if (stored && /^\d+$/.test(stored)) return Number(stored);
   return null;
@@ -2070,6 +2082,7 @@ function recalculateCheckoutTotals() {
   const displayDiscount = roundMoney(money.itemDiscountTotal + orderDiscountAmount);
   const taxAmount = money.taxTotal;
   const finalTotal = roundMoney(Math.max(payable - orderDiscountAmount, 0));
+  const previousTotal = Number.isFinite(selectedOrderTotal) ? selectedOrderTotal : null;
 
   const subtotalEl = document.getElementById('receipt-subtotal');
   const discountEl = document.getElementById('receipt-discount-amount');
@@ -2083,6 +2096,62 @@ function recalculateCheckoutTotals() {
   selectedOrderTotal = finalTotal;
 
   const method = document.getElementById('payment-method')?.value || 'cash';
+  // When checkout discount changes the bill, keep tender fields on the new total.
+  // KPay/MMQR must equal the bill exactly — a stale tender left Confirm Payment
+  // disabled, so staff could not finish checkout / issue the voucher receipt.
+  if (selectedOrderId != null) {
+    if (method === 'kpay' || method === 'mmqr') {
+      const tenderEl = document.getElementById('amount-tendered');
+      if (tenderEl) tenderEl.value = String(finalTotal);
+    } else if (method === 'cash') {
+      const tenderEl = document.getElementById('amount-tendered');
+      if (tenderEl) {
+        const cur = parseFloat(tenderEl.value || '');
+        const matchedPrev =
+          previousTotal != null &&
+          Number.isFinite(cur) &&
+          roundMoney(cur) === roundMoney(previousTotal);
+        if (!Number.isFinite(cur) || cur <= 0 || matchedPrev) {
+          tenderEl.value = String(finalTotal);
+        }
+      }
+    } else if (method === 'split' && !splitAutofillLock) {
+      const cashEl = document.getElementById('split-cash-amount');
+      const kpayEl = document.getElementById('split-kpay-amount');
+      const mmqrEl = document.getElementById('split-mmqr-amount');
+      let { mobile, kpay, mmqr } = getSplitPaymentAmounts();
+      // Discount can drop the bill below the mobile portion → Confirm stays
+      // disabled ("KPay + MMQR is more than the total"). Clamp mobile first.
+      if (mobile > finalTotal) {
+        let overflow = roundMoney(mobile - finalTotal);
+        if (mmqr > 0 && overflow > 0) {
+          const cut = Math.min(mmqr, overflow);
+          mmqr = roundMoney(mmqr - cut);
+          overflow = roundMoney(overflow - cut);
+          if (mmqrEl) mmqrEl.value = String(mmqr);
+        }
+        if (kpay > 0 && overflow > 0) {
+          const cut = Math.min(kpay, overflow);
+          kpay = roundMoney(kpay - cut);
+          if (kpayEl) kpayEl.value = String(kpay);
+        }
+        mobile = roundMoney(kpay + mmqr);
+      }
+      if (cashEl) {
+        const curCash = parseFloat(cashEl.value || '');
+        const expectedPrev =
+          previousTotal != null ? roundMoney(Math.max(previousTotal - mobile, 0)) : null;
+        const matchedPrev =
+          expectedPrev != null &&
+          Number.isFinite(curCash) &&
+          roundMoney(curCash) === expectedPrev;
+        if (!Number.isFinite(curCash) || matchedPrev) {
+          cashEl.value = String(roundMoney(Math.max(finalTotal - mobile, 0)));
+        }
+      }
+    }
+  }
+
   const changeSpan = document.getElementById('change-amount');
   if (method === 'split') {
     updateSplitChangeDueDisplay(finalTotal);
@@ -2686,6 +2755,73 @@ if (discountTypeEl && discountValueEl) {
   discountValueEl.addEventListener('input', recalculateCheckoutTotals);
 }
 
+function translateOr(key, fallback) {
+  const value = window.i18n?.t?.(key);
+  return value && value !== key ? value : fallback;
+}
+
+async function showReceiptPrintFailureDialog(reason) {
+  const base = translateOr(
+    'receipt_printer_offline',
+    'Checkout successful, but receipt printer is offline!'
+  );
+  const detail = reason ? String(reason).trim() : '';
+  const hint = translateOr(
+    'receipt_print_failed_retry_hint',
+    'Open Print failed to retry the receipt.'
+  );
+  const message = detail ? `${base}\n${detail}\n${hint}` : `${base}\n${hint}`;
+  await dialogAlert(message, 'error', translateOr('error', 'Error'));
+}
+
+/** Brief poll after pay when API did not already return a receipt warning. */
+async function findFailedReceiptAfterCheckout(orderIds, { attempts = 8, delayMs = 250 } = {}) {
+  const ids = (Array.isArray(orderIds) ? orderIds : [orderIds])
+    .map((id) => Number(id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (!ids.length) return null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    for (const orderId of ids) {
+      try {
+        const res = await fetch(`${API_BASE}/api/orders/${orderId}/print-jobs`, {
+          headers: { ...window.auth.getAuthHeaders() },
+        });
+        if (!res.ok) continue;
+        const jobs = await res.json();
+        const list = Array.isArray(jobs) ? jobs : [];
+        const failed = list.find(
+          (j) => j && j.kind === 'receipt' && String(j.print_status || '') === 'failed'
+        );
+        if (failed) return failed;
+        const pending = list.find(
+          (j) => j && j.kind === 'receipt' && String(j.print_status || '') === 'pending'
+        );
+        if (!pending) return null;
+      } catch (_) {
+        /* ignore transient fetch errors while polling */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return null;
+}
+
+async function notifyCheckoutReceiptOutcome({ warning, issueReceipt, orderIds }) {
+  const payOk = t('payment_success', 'Payment processed successfully.');
+  if (warning) {
+    await showReceiptPrintFailureDialog(warning);
+    return;
+  }
+  await dialogAlert(payOk, 'success', t('success', 'Success'));
+  if (!issueReceipt) return;
+  const failed = await findFailedReceiptAfterCheckout(orderIds);
+  if (failed) {
+    await showReceiptPrintFailureDialog(
+      failed.error_message || 'Receipt was not printed'
+    );
+  }
+}
+
 document.getElementById('btn-process-payment').addEventListener('click', async () => {
   if (selectedOrderId == null) return;
   const btn = document.getElementById('btn-process-payment');
@@ -2747,6 +2883,7 @@ document.getElementById('btn-process-payment').addEventListener('click', async (
   btn.textContent = t('processing', 'Processing...');
   try {
     const tableCheckout = cashierCheckoutSource?.type === 'table' && cashierCheckoutSource.id != null;
+    const checkoutOrderId = selectedOrderId;
     const checkoutUrl = tableCheckout
       ? `${API_BASE}/api/orders/checkout-by-table/${cashierCheckoutSource.id}`
       : `${API_BASE}/api/orders/${selectedOrderId}/checkout`;
@@ -2761,15 +2898,17 @@ document.getElementById('btn-process-payment').addEventListener('click', async (
       await dialogAlert(data.detail || t('payment_failed', 'Payment failed'), 'error', t('error', 'Error'));
       return;
     }
-    await dialogAlert(t('payment_success', 'Payment processed successfully.'), 'success', t('success', 'Success'));
-    if (data.warning && window.toast) {
-      const base = t(
-        'receipt_printer_offline',
-        'Checkout successful, but receipt printer is offline!'
-      );
-      // Show the server's reason too (wrong queue, no host, spooler error, ...).
-      window.toast.error(`${base} (${data.warning})`);
-    }
+    const paidOrderIds = tableCheckout
+      ? (Array.isArray(data.order_ids) && data.order_ids.length ? data.order_ids : [checkoutOrderId])
+      : [checkoutOrderId];
+    await notifyCheckoutReceiptOutcome({
+      warning: data.warning,
+      issueReceipt,
+      orderIds: paidOrderIds,
+    });
+    try {
+      window.printJobs?.refresh?.();
+    } catch (_) { /* ignore */ }
 
     clearCheckoutSelection();
     // Reload grid from backend after payment.

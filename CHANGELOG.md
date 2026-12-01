@@ -1,5 +1,51 @@
 # Changelog
 
+## 2026-12-01 — Principal QA gate: backend_full + Playwright UI E2E
+
+### Summary
+End-to-end reliability audit landed isolated suites for API/RBAC/money/concurrency/mocked print and real-browser multi-viewport journeys. Full `pytest tests/` gate: **807 passed, 0 failed, 0 skipped**. Report: `specs/QA_AUDIT_REPORT_2026-12-01.md`.
+
+### Changed
+- `tests/test_pos_backend_full.py` — hardware-free backend/reliability suite (temp DB only)
+- `tests/test_pos_ui_e2e.py` — Playwright Chromium E2E against ephemeral uvicorn + temp SQLite
+- `tests/test_windows_cashier_printing.py` — missing Windows queue expects checkout `warning` (aligned with receipt wait contract)
+
+## 2026-12-01 — Checkout warns when receipt print fails
+
+### Summary
+LAN/Windows receipt send failures no longer only show up later in Print failed. Checkout briefly waits for the receipt job, returns `warning` when it fails, and Counter shows a clear dialog (payment still succeeds). Late/timeout failures still use Print failed + Retry.
+
+### Changed
+- `services/printing/print_jobs.py` — `wait_for_job_terminal` / `receipt_warning_for_job`
+- `routers/orders.py` — single + table checkout set `warning` on failed receipt job
+- `static/counter.js` — receipt-fail dialog after pay + `printJobs.refresh`
+- Specs + cashier/print-queue tests
+
+## 2026-12-01 — Print/checkout smoke path restored + documented
+
+### Summary
+Local DB was missing an active cashier printer (kitchen-only). Default cashier printer row restored for file-backend E2E; reusable smoke notes + audit script added under `scripts/`.
+
+### Changed
+- DB: `Default Cashier Printer` (role=cashier) recreated
+- `scripts/SMOKE_PRINT_CHECKOUT.md`, `scripts/smoke_print_checkout_audit.py`
+
+## 2026-12-01 — Stale cashier printer id no longer blocks checkout
+
+### Summary
+After a cashier printer was deleted/inactivated, `localStorage.selectedCashierPrinterId` could still be sent on checkout. With **Print Receipt** on, the API rejected payment (`Invalid or inactive cashier printer`) before voucher/print. Empty printer lists now clear storage, and the select no longer falls back to a stale stored id.
+
+### Changed
+- `static/counter.js` — `initCashierPrinterSelect` / `getSelectedCashierPrinterId`
+
+## 2026-12-01 — Checkout discount no longer blocks Confirm / voucher print
+
+### Summary
+Choosing a checkout discount changed Grand Total but left KPay/MMQR (and matching cash) tender on the old bill, so Confirm Payment stayed disabled and no voucher/receipt could be issued. Tender fields now follow the discounted total (including split mobile clamp when discount drops the bill below KPay+MMQR).
+
+### Changed
+- `static/counter.js` — `recalculateCheckoutTotals` syncs amount tendered / split cash when discount changes the bill
+
 ## 2026-12-01 — Cashier Image receipts match kitchen speed path
 
 ### Summary

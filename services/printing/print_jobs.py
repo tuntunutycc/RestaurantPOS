@@ -10,7 +10,9 @@ Spec: specs/feature-print-queue/requirements.md
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from functools import partial
@@ -475,6 +477,47 @@ async def enqueue_print_jobs(db: Session, job_ids: list[int]) -> None:
         if job is None:
             continue
         queue.submit(print_target_key(db, job), partial(run_print_job, job_id))
+
+
+# Checkout waits briefly so LAN/Windows refuse can populate ``warning`` without
+# rolling back payment. Kitchen submit does not use this path.
+RECEIPT_WAIT_TIMEOUT_SECONDS = 5.0
+_RECEIPT_WAIT_POLL_SECONDS = 0.05
+
+
+async def wait_for_job_terminal(
+    db: Session,
+    job_id: int,
+    *,
+    timeout_seconds: float = RECEIPT_WAIT_TIMEOUT_SECONDS,
+) -> PrintJob | None:
+    """Poll until the job is ``printed``/``failed``, or ``timeout_seconds`` elapses.
+
+    Returns the latest row (may still be ``pending`` on timeout), or ``None`` if
+    the id disappeared. Uses ``expire_all`` so a queue worker's commit is visible.
+    """
+    deadline = time.monotonic() + max(float(timeout_seconds), 0.0)
+    while True:
+        db.expire_all()
+        job = db.get(PrintJob, job_id)
+        if job is None:
+            return None
+        status = str(job.print_status or "").strip().lower()
+        if status in (STATUS_PRINTED, STATUS_FAILED):
+            return job
+        if time.monotonic() >= deadline:
+            return job
+        await asyncio.sleep(_RECEIPT_WAIT_POLL_SECONDS)
+
+
+def receipt_warning_for_job(job: PrintJob | None) -> str | None:
+    """Checkout ``warning`` when a receipt job already failed; else ``None``."""
+    if job is None:
+        return None
+    if str(job.print_status or "").strip().lower() != STATUS_FAILED:
+        return None
+    reason = str(job.error_message or "").strip() or "print failed"
+    return f"Receipt was not printed: {reason}"
 
 
 # —— Retry / startup / listing ——

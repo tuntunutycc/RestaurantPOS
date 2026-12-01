@@ -49,8 +49,8 @@ One row per slip.
 - If the jobs cannot be created or queued, the order is still saved and `warning` says the slips were not queued.
 
 ## FR-PQ4: Checkout receipt
-- With `issue_receipt=true`: create one `pending` receipt job after the payment is committed, queue it, return.
-- `OrderCheckoutResponse` is unchanged. `warning` is set only when the receipt could not be queued. A receipt that fails to print is reported through FR-PQ5.
+- With `issue_receipt=true`: create one `pending` receipt job after the payment is committed, queue it, briefly wait (~5s) for that job’s terminal status, then return.
+- `OrderCheckoutResponse` is unchanged. `warning` = `Receipt was not printed: <reason>` when the receipt could not be queued **or** the waited job is already `failed`. A job still `pending` after the wait (or a later failure) is reported through FR-PQ5.
 - Payment is never rolled back because of printing.
 
 ## FR-PQ5: Failure handling

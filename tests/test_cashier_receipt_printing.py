@@ -348,14 +348,73 @@ def test_checkout_printer_connection_error_records_failed_job(
         body = res.json()
         assert body["status"] == "paid"
         assert body["payment_method"] == "kpay"
-        # Checkout no longer waits for the printer: the receipt is queued and
-        # the failure (with its real reason) is recorded on the print job.
-        assert body["warning"] is None
+        # Checkout waits briefly for the receipt job; a fast send failure
+        # populates warning without rolling back payment.
+        assert body["warning"] == "Receipt was not printed: Connection refused"
         jobs = client.get(
             f"/api/orders/{order.id}/print-jobs", headers=auth_headers("cashier")
         ).json()
         assert [(j["kind"], j["print_status"]) for j in jobs] == [("receipt", "failed")]
         assert jobs[0]["error_message"] == "Connection refused"
+    finally:
+        _purge_order(db_session, order.id)
+
+
+def test_table_checkout_printer_connection_error_sets_warning(
+    client, db_session, auth_headers, monkeypatch
+):
+    seed_default_printers(db_session, force=True)
+    cashier = (
+        db_session.query(Printer)
+        .filter(Printer.role == "cashier")
+        .order_by(Printer.id.asc())
+        .first()
+    )
+    assert cashier is not None
+    cashier.host = "192.168.1.201"
+    cashier.port = 9100
+    db_session.commit()
+
+    put = client.put(
+        "/api/admin/kitchen-printers",
+        headers=auth_headers("admin"),
+        json={
+            "backend": "escpos_network",
+            "render_mode": "text",
+            "paper_width_px": 576,
+            "routes": [],
+        },
+    )
+    assert put.status_code == 200, put.text
+
+    def _boom(*_args, **_kwargs):
+        raise ConnectionError("Connection refused")
+
+    monkeypatch.setattr("services.printing.service.send_network_ticket", _boom)
+    monkeypatch.setattr("services.printing.service.print_image_to_network", _boom)
+
+    order = _seed_open_order(db_session, total=9.0)
+    table_id = order.table_id
+    try:
+        res = client.put(
+            f"/api/orders/checkout-by-table/{table_id}",
+            headers=auth_headers("cashier"),
+            json={
+                "payment_method": "cash",
+                "amount_tendered": 9.0,
+                "issue_receipt": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert order.id in body["order_ids"]
+        assert body["warning"] == "Receipt was not printed: Connection refused"
+        jobs = client.get(
+            f"/api/orders/{order.id}/print-jobs", headers=auth_headers("cashier")
+        ).json()
+        assert any(
+            j["kind"] == "receipt" and j["print_status"] == "failed" for j in jobs
+        )
     finally:
         _purge_order(db_session, order.id)
 
