@@ -24,6 +24,7 @@ let takeawayOrders = [];
 let refreshTimer = null;
 let tableDetailsOpen = false;
 let tableDetailsOrderId = null;
+let tableDetailsTableId = null;
 let tableDetailsTableName = '';
 let tableDetailsOrderContext = null;
 let modifierModalItem = null;
@@ -499,13 +500,16 @@ async function fetchActiveTakeawayOrders() {
   return fetchJson(`${API_BASE}/api/orders/active-takeaways`);
 }
 
-async function fetchActiveOrderByTable(tableId) {
+async function fetchActiveOrdersByTable(tableId) {
   const data = await fetchJson(`${API_BASE}/api/orders/active-by-table/${tableId}`);
-  // API returns all unpaid orders; Table Details shows the newest.
-  if (Array.isArray(data)) {
-    return data.length ? data[data.length - 1] : null;
-  }
-  return data;
+  if (Array.isArray(data)) return data;
+  return data ? [data] : [];
+}
+
+/** @deprecated Prefer fetchActiveOrdersByTable — newest unpaid order only. */
+async function fetchActiveOrderByTable(tableId) {
+  const orders = await fetchActiveOrdersByTable(tableId);
+  return orders.length ? orders[orders.length - 1] : null;
 }
 
 async function fetchOrderDetails(orderId) {
@@ -820,6 +824,7 @@ async function openOrderDetails(options) {
   if (content) content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('loading_order_details', 'Loading order details...'))}</p>`;
 
   tableDetailsOrderId = Number(orderId);
+  tableDetailsTableId = normalizedType === 'takeaway' ? null : (tableId ?? initialOrderData?.table_id ?? null);
   tableDetailsTableName = normalizedType === 'takeaway' ? `Takeaway ${customer}` : tableName;
   tableDetailsOrderContext = {
     type: normalizedType === 'takeaway' ? 'takeaway' : 'dine_in',
@@ -832,7 +837,7 @@ async function openOrderDetails(options) {
   openDetailsSidebar();
 
   if (initialOrderData && Array.isArray(initialOrderData.items)) {
-    renderTableDetailsItems(initialOrderData);
+    renderTableDetailsOrders([initialOrderData]);
     return;
   }
   const details = await fetchOrderDetails(orderId);
@@ -843,6 +848,7 @@ async function openOrderDetails(options) {
     const detailsTableLabel = detailsType === 'takeaway'
       ? `Takeaway: ${detailCustomer}`
       : tableNameById(detailsTableId, tableName);
+    tableDetailsTableId = detailsType === 'takeaway' ? null : detailsTableId;
     tableDetailsOrderContext = {
       type: detailsType === 'takeaway' ? 'takeaway' : 'dine_in',
       table_id: detailsType === 'takeaway' ? null : detailsTableId,
@@ -851,7 +857,7 @@ async function openOrderDetails(options) {
       source_order_id: Number(orderId),
     };
     updateOrderDetailsAddMoreButton();
-    renderTableDetailsItems(details);
+    renderTableDetailsOrders([details]);
   }
 }
 
@@ -1839,9 +1845,31 @@ function closeDetailsSidebar() {
   }
   tableDetailsOpen = false;
   tableDetailsOrderId = null;
+  tableDetailsTableId = null;
   tableDetailsTableName = '';
   tableDetailsOrderContext = null;
   updateOrderDetailsAddMoreButton();
+}
+
+async function refreshOpenTableDetails() {
+  if (tableDetailsTableId) {
+    const orders = await fetchActiveOrdersByTable(tableDetailsTableId);
+    if (!orders.length) {
+      closeDetailsSidebar();
+      return;
+    }
+    tableDetailsOrderId = Number(orders[orders.length - 1].id);
+    renderTableDetailsOrders(orders);
+    return;
+  }
+  if (tableDetailsOrderId) {
+    const details = await fetchOrderDetails(tableDetailsOrderId);
+    if (!details || String(details.status || '').toLowerCase() === 'cancelled') {
+      closeDetailsSidebar();
+      return;
+    }
+    renderTableDetailsOrders([details]);
+  }
 }
 
 function activateContextFromOrderDetails() {
@@ -1867,69 +1895,97 @@ function activateContextFromOrderDetails() {
   if (window.toast?.success) window.toast.success(`Active context: ${activeOrderContext.title}`);
 }
 
-function renderTableDetailsItems(orderDetails) {
+function renderOrderDetailItemCard(item, orderId) {
+  const status = normalizeTrackingStatus(item.item_status);
+  const isCancelled = status === 'cancelled';
+  const textClass = isCancelled ? 'line-through text-gray-400' : 'text-slate-800';
+  const waiterClass = isCancelled ? 'line-through text-gray-400' : 'text-slate-500';
+  const base = Number(item.unit_price_at_sale ?? 0);
+  const unitDiscount = Number(item.unit_discount_at_sale ?? 0);
+  const unitTax = Number(item.unit_tax_at_sale ?? 0);
+  const itemBreakdownHtml = (!isCancelled && (unitDiscount > 0 || unitTax > 0))
+    ? renderItemBreakdownHtml({ base, unitDiscount, unitTax })
+    : '';
+  const mods = Array.isArray(item.selected_modifiers) ? item.selected_modifiers : [];
+  const modsHtml = mods.length
+    ? `<div class="text-xs ${isCancelled ? 'line-through text-gray-400' : 'text-slate-500'} mt-0.5">${mods.map((m) => {
+        const q = Math.max(1, Math.floor(Number(m?.quantity) || 1));
+        const label = escapeHtml(m?.name || '');
+        return q > 1 ? `+ ${label} ×${q}` : `+ ${label}`;
+      }).join('<br/>')}</div>`
+    : '';
+  const noteText = String(item.note || item.special_instructions || '').trim();
+  const noteHtml = noteText
+    ? `<p class="text-xs ${isCancelled ? 'line-through text-gray-400' : 'text-amber-700'} mt-0.5">📝 ${escapeHtml(noteText)}</p>`
+    : '';
+  const takeawayHtml = item.is_takeaway
+    ? `<span class="inline-block mt-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800">🛍️ ${escapeHtml(t('takeaway', 'Takeaway'))} / ပါဆယ်</span>`
+    : '';
+  const lineFinal = Number(item.subtotal) || 0;
+  const owningOrderId = Number(item.order_id || orderId) || 0;
+  return `
+    <div class="border border-slate-200 rounded-md p-3" data-order-item-id="${item.id}" data-order-id="${owningOrderId}">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div>
+          <p class="font-medium ${textClass}">${escapeHtml(item.menu_item_name)} x ${item.quantity}</p>
+          ${takeawayHtml}
+          ${modsHtml}
+          ${noteHtml}
+          ${itemBreakdownHtml}
+          <p class="text-xs ${waiterClass}">${escapeHtml(t('waiter', 'Waiter'))}: ${escapeHtml(displayOrderWaiterLine(item.waiter_name))}</p>
+        </div>
+        <div class="text-right">
+          <span class="font-medium ${textClass}">${formatMoney(lineFinal)}</span>
+          <span data-item-status-badge class="block mt-1">${statusBadgeHtml(status)}</span>
+        </div>
+      </div>
+      <div data-item-status-action class="flex flex-wrap gap-2">
+        ${statusToggleButtonHtml(item.id, status)}
+        ${cancelButtonHtml(item.id, status)}
+      </div>
+    </div>
+  `;
+}
+
+/** Show every unpaid Order ID on the table (Order-ID bills), not only the newest. */
+function renderTableDetailsOrders(orders) {
   const content = document.getElementById('waiter-table-details-content');
   if (!content) return;
-  const items = orderDetails?.items || [];
-  if (!items.length) {
+  const list = (orders || []).filter(Boolean);
+  const allItems = list.flatMap((order) =>
+    (order.items || []).map((item) => ({ ...item, order_id: Number(item.order_id || order.id) || order.id }))
+  );
+  if (!allItems.length) {
     content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('no_ordered_items_found', 'No ordered items found.'))}</p>`;
     return;
   }
 
+  const combinedBreakdown = computeOrderItemsBreakdown({ items: allItems });
+  const multi = list.length > 1;
+  const sections = list.map((order) => {
+    const orderId = Number(order.id) || 0;
+    const items = order.items || [];
+    const orderBreakdown = computeOrderItemsBreakdown(order);
+    const header = multi
+      ? `<div class="flex items-center justify-between gap-2 mb-2">
+          <h4 class="text-sm font-semibold text-slate-700">${escapeHtml(t('order', 'Order'))} #${orderId}</h4>
+          <span class="text-sm font-medium text-slate-800">${formatMoney(orderBreakdown.breakdownGrandTotal)}</span>
+        </div>`
+      : '';
+    return `
+      <section class="space-y-2 ${multi ? 'border border-slate-200 rounded-lg p-3 bg-white' : ''}" data-order-section-id="${orderId}">
+        ${header}
+        ${items.map((item) => renderOrderDetailItemCard(item, orderId)).join('')}
+      </section>
+    `;
+  }).join('');
+
   content.innerHTML = `
     <div class="rounded-md border border-slate-200 bg-slate-50 p-3 mb-2">
-      ${renderPriceBreakdownHtml(computeOrderItemsBreakdown(orderDetails))}
+      ${multi ? `<p class="text-xs text-slate-500 mb-1">${escapeHtml(t('open_orders', 'Open orders'))}: ${list.length}</p>` : ''}
+      ${renderPriceBreakdownHtml(combinedBreakdown)}
     </div>
-    ${items.map((item) => {
-    const status = normalizeTrackingStatus(item.item_status);
-    const isCancelled = status === 'cancelled';
-    const textClass = isCancelled ? 'line-through text-gray-400' : 'text-slate-800';
-    const waiterClass = isCancelled ? 'line-through text-gray-400' : 'text-slate-500';
-    const base = Number(item.unit_price_at_sale ?? 0);
-    const unitDiscount = Number(item.unit_discount_at_sale ?? 0);
-    const unitTax = Number(item.unit_tax_at_sale ?? 0);
-    const itemBreakdownHtml = (!isCancelled && (unitDiscount > 0 || unitTax > 0))
-      ? renderItemBreakdownHtml({ base, unitDiscount, unitTax })
-      : '';
-    const mods = Array.isArray(item.selected_modifiers) ? item.selected_modifiers : [];
-    const modsHtml = mods.length
-      ? `<div class="text-xs ${isCancelled ? 'line-through text-gray-400' : 'text-slate-500'} mt-0.5">${mods.map((m) => {
-          const q = Math.max(1, Math.floor(Number(m?.quantity) || 1));
-          const label = escapeHtml(m?.name || '');
-          return q > 1 ? `+ ${label} ×${q}` : `+ ${label}`;
-        }).join('<br/>')}</div>`
-      : '';
-    const noteText = String(item.note || item.special_instructions || '').trim();
-    const noteHtml = noteText
-      ? `<p class="text-xs ${isCancelled ? 'line-through text-gray-400' : 'text-amber-700'} mt-0.5">📝 ${escapeHtml(noteText)}</p>`
-      : '';
-    const takeawayHtml = item.is_takeaway
-      ? `<span class="inline-block mt-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800">🛍️ ${escapeHtml(t('takeaway', 'Takeaway'))} / ပါဆယ်</span>`
-      : '';
-    const lineFinal = Number(item.subtotal) || 0;
-    return `
-      <div class="border border-slate-200 rounded-md p-3" data-order-item-id="${item.id}">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <div>
-            <p class="font-medium ${textClass}">${escapeHtml(item.menu_item_name)} x ${item.quantity}</p>
-            ${takeawayHtml}
-            ${modsHtml}
-            ${noteHtml}
-            ${itemBreakdownHtml}
-            <p class="text-xs ${waiterClass}">${escapeHtml(t('waiter', 'Waiter'))}: ${escapeHtml(displayOrderWaiterLine(item.waiter_name))}</p>
-          </div>
-          <div class="text-right">
-            <span class="font-medium ${textClass}">${formatMoney(lineFinal)}</span>
-            <span data-item-status-badge class="block mt-1">${statusBadgeHtml(status)}</span>
-          </div>
-        </div>
-        <div data-item-status-action class="flex flex-wrap gap-2">
-          ${statusToggleButtonHtml(item.id, status)}
-          ${cancelButtonHtml(item.id, status)}
-        </div>
-      </div>
-    `;
-  }).join('')}
+    <div class="space-y-3">${sections}</div>
   `;
 
   content.onclick = async (event) => {
@@ -1939,11 +1995,13 @@ function renderTableDetailsItems(orderDetails) {
     if (statusBtn && content.contains(statusBtn)) {
       const itemId = Number(statusBtn.getAttribute('data-toggle-served-item-id'));
       const nextStatus = normalizeTrackingStatus(statusBtn.getAttribute('data-next-status'));
-      const orderIdForUpdate = Number(tableDetailsOrderId || orderDetails?.id || 0);
+      const orderIdForUpdate = Number(
+        statusBtn.closest('[data-order-id]')?.getAttribute('data-order-id') || tableDetailsOrderId || 0
+      );
       if (!orderIdForUpdate || !itemId) {
         console.warn('[Waiter][status-toggle] missing identifiers', {
           tableDetailsOrderId,
-          orderDetailsId: orderDetails?.id,
+          orderIdForUpdate,
           itemId,
           nextStatus,
         });
@@ -1952,8 +2010,8 @@ function renderTableDetailsItems(orderDetails) {
       }
       statusBtn.disabled = true;
       try {
-        const updatedOrder = await updateOrderItemStatus(orderIdForUpdate, itemId, nextStatus);
-        renderTableDetailsItems(updatedOrder || orderDetails);
+        await updateOrderItemStatus(orderIdForUpdate, itemId, nextStatus);
+        await refreshOpenTableDetails();
         if (nextStatus === 'served') showSuccess(`${t('item', 'Item')} ${t('served', 'Served')}.`);
         else showSuccess(`${t('item', 'Item')} ${t('pending', 'Pending')}.`);
         queueRefresh();
@@ -1967,11 +2025,13 @@ function renderTableDetailsItems(orderDetails) {
 
     if (cancelBtn && content.contains(cancelBtn)) {
       const itemId = Number(cancelBtn.getAttribute('data-cancel-order-item-id'));
-      const orderIdForUpdate = Number(tableDetailsOrderId || orderDetails?.id || 0);
+      const orderIdForUpdate = Number(
+        cancelBtn.closest('[data-order-id]')?.getAttribute('data-order-id') || tableDetailsOrderId || 0
+      );
       if (!orderIdForUpdate || !itemId) {
         console.warn('[Waiter][cancel-item] missing identifiers', {
           tableDetailsOrderId,
-          orderDetailsId: orderDetails?.id,
+          orderIdForUpdate,
           itemId,
         });
         showError(t('load_failed', 'Load Failed'));
@@ -1984,7 +2044,10 @@ function renderTableDetailsItems(orderDetails) {
       cancelBtn.disabled = true;
       try {
         const updatedOrder = await updateOrderItemStatus(orderIdForUpdate, itemId, 'cancelled');
-        if (String(updatedOrder?.status || '').toLowerCase() === 'cancelled') {
+        const tableStillOpen = tableDetailsTableId
+          ? (await fetchActiveOrdersByTable(tableDetailsTableId)).length > 0
+          : String(updatedOrder?.status || '').toLowerCase() !== 'cancelled';
+        if (!tableStillOpen) {
           closeDetailsSidebar();
           cart.clear();
           setActiveOrderContext(null);
@@ -1994,7 +2057,7 @@ function renderTableDetailsItems(orderDetails) {
           updateOrderSourceView();
           renderSelectedTableLabel();
         } else {
-          renderTableDetailsItems(updatedOrder || orderDetails);
+          await refreshOpenTableDetails();
         }
         showSuccess(t('cancelled', 'Cancelled'));
         queueRefresh();
@@ -2007,19 +2070,36 @@ function renderTableDetailsItems(orderDetails) {
   };
 }
 
+/** @deprecated Use renderTableDetailsOrders */
+function renderTableDetailsItems(orderDetails) {
+  renderTableDetailsOrders(orderDetails ? [orderDetails] : []);
+}
+
 async function openTableDetailsSidebar(tableId, tableName) {
-  const activeOrder = await fetchActiveOrderByTable(tableId);
-  if (!activeOrder || !activeOrder.id) {
-    const content = document.getElementById('waiter-table-details-content');
-    if (content) content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('no_active_order_for_table', 'No active order found for this table.'))}</p>`;
+  const content = document.getElementById('waiter-table-details-content');
+  const orders = await fetchActiveOrdersByTable(tableId);
+  if (!orders.length) {
+    if (content) {
+      content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('no_active_order_for_table', 'No active order found for this table.'))}</p>`;
+    }
     return;
   }
-  await openOrderDetails({
-    orderId: activeOrder.id,
-    orderType: activeOrder.order_type || 'dine_in',
-    tableId,
-    tableName,
-  });
+  const newest = orders[orders.length - 1];
+  tableDetailsTableId = Number(tableId);
+  tableDetailsOrderId = Number(newest.id);
+  tableDetailsTableName = tableName;
+  tableDetailsOrderContext = {
+    type: 'dine_in',
+    table_id: Number(tableId),
+    customer_name: null,
+    title: tableName,
+  };
+  const subtitle = document.getElementById('waiter-table-details-subtitle');
+  if (subtitle) subtitle.textContent = tableName;
+  updateOrderDetailsAddMoreButton();
+  openDetailsSidebar();
+  if (content) content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('loading_order_details', 'Loading order details...'))}</p>`;
+  renderTableDetailsOrders(orders);
 }
 
 async function submitOrder(payload) {
@@ -2238,8 +2318,12 @@ function dismissClosedOrderUi(data) {
   const status = String(data?.status || '').toLowerCase();
   if (status !== 'cancelled' && status !== 'paid') return;
 
-  if (tableDetailsOpen && Number(tableDetailsOrderId) === orderId) {
-    closeDetailsSidebar();
+  if (tableDetailsOpen) {
+    if (tableDetailsTableId) {
+      refreshOpenTableDetails().catch((err) => console.error(err));
+    } else if (Number(tableDetailsOrderId) === orderId) {
+      closeDetailsSidebar();
+    }
   }
   const contextOrderId = Number(activeOrderContext?.source_order_id ?? 0);
   if (activeOrderContext && contextOrderId === orderId) {
@@ -2388,12 +2472,8 @@ function connectWebSocket() {
           }
         }
         queueRefresh();
-        if (tableDetailsOpen && tableDetailsOrderId) {
-          fetchOrderDetails(tableDetailsOrderId)
-            .then((details) => {
-              if (details) renderTableDetailsItems(details);
-            })
-            .catch(() => {});
+        if (tableDetailsOpen && (tableDetailsTableId || tableDetailsOrderId)) {
+          refreshOpenTableDetails().catch(() => {});
         }
         return;
       }

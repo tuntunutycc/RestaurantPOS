@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Waiter table details show all open Order IDs
+
+### Summary
+With Order-ID bills, each dine-in submit is a new unpaid order. Occupied-table details only opened the newest order, so earlier submits looked missing. Waiter now lists every unpaid order (and all lines) for that table.
+
+### Changed
+- `static/waiter.js` — `fetchActiveOrdersByTable` + `renderTableDetailsOrders`; cancel/served use each line’s `order_id`
+- `static/waiter.html` — cache-bust `waiter.js` so phones pick up the fix
+
 ## 2026-11-29 — Waiter mobile: Table → Menu → Cart (no nested scroll trap)
 
 ### Summary
