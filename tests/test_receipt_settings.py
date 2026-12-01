@@ -21,8 +21,8 @@ BLANK = {"shop_name": "", "address": "", "phone": "", "thank_you": "", "footer_n
 GOLDEN_DEFAULT = (
     "=================================\n  My Restaurant\n=================================\n"
     "Voucher: 20261119-0001\nOrder: #7\nLocation: T3\nServed by: waiter1\nCashier: cashier1\n"
-    "Time: 2026-11-19 12:00\n---------------------------------\n2x Mohinga\n    + Egg  500.00\n"
-    "    *** Note: no chilli ***\n    4000.00\n1x Tea (ပါဆယ်)\n    1500.00\n"
+    "Time: 2026-11-19 12:00\n---------------------------------\n2x Mohinga  4000.00\n"
+    "    + Egg  500.00\n    *** Note: no chilli ***\n1x Tea (ပါဆယ်)  1500.00\n"
     "---------------------------------\nSubtotal:     5500.00\nDiscount:    -0.00\n"
     "Tax:          0.00\nGrand Total:  5500.00\nPayment:      Cash\nTendered:     6000.00\n"
     "Change Due:   500.00\n---------------------------------\nThank you!\n[ --- CUT RECEIPT --- ]\n"

@@ -105,7 +105,8 @@ Each slip must include:
 
 ### FR-12: ESC/POS Raster Image Output
 - In `escpos_network` backend + `image` mode, system sends ESC/POS raster image bytes.
-- Payload includes printer init, raster image command, feed, and cut command.
+- Payload includes printer init, raster image command(s), feed, and cut command.
+- Images taller than 256 px are split into horizontal GS v 0 bands (shared kitchen + cashier path) so long cashier receipts do not stall as one giant bitmap.
 
 ### FR-13: Font Handling
 - Image rendering should use a configured or bundled Myanmar-capable font when available.

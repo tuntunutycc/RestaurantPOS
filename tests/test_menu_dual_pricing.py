@@ -262,12 +262,11 @@ def test_receipt_marks_takeaway_lines():
         cashier_name="cashier1",
     )
     assert "Location: F1" in text
-    assert "1x မုန့်ဟင်းခါး\n" in text
-    assert "2x မုန့်ဟင်းခါး (ပါဆယ်)" in text
+    assert "1x မုန့်ဟင်းခါး  1000.00" in text
+    assert "2x မုန့်ဟင်းခါး (ပါဆယ်)  2400.00" in text
     assert "+ ပဲကြော်" in text
-    assert "2400.00" in text
-    takeaway_block = text.split("2x မုန့်ဟင်းခါး (ပါဆယ်)", 1)[1]
-    assert takeaway_block.index("+ ပဲကြော်") < takeaway_block.index("2400.00")
+    takeaway_block = text.split("2x မုန့်ဟင်းခါး (ပါဆယ်)  2400.00", 1)[1]
+    assert "+ ပဲကြော်" in takeaway_block
 
 
 def test_dine_in_submit_passes_is_takeaway_to_kitchen_dispatch(

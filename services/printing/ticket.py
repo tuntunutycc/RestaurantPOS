@@ -259,9 +259,14 @@ def build_escpos_payload(text: str) -> bytes:
     return build_escpos_text_payload(text)
 
 
-def build_escpos_raster_payload(image: Image.Image) -> bytes:
-    """Build an ESC/POS GS v 0 raster payload from a 1-bit thermal image."""
-    bw = image.convert("1")
+# Tall cashier receipts share this path with kitchen slips. Many thermal printers
+# draw faster (and start sooner) when GS v 0 is sent in short horizontal bands
+# instead of one huge raster block.
+RASTER_BAND_HEIGHT_PX = 256
+
+
+def _raster_band_bytes(bw: Image.Image) -> bytes:
+    """One GS v 0 band (normal density) from a 1-bit image strip."""
     width, height = bw.size
     width_bytes = (width + 7) // 8
     x_l = width_bytes % 256
@@ -280,11 +285,31 @@ def build_escpos_raster_payload(image: Image.Image) -> bytes:
                     value |= 0x80 >> bit
             raster.append(value)
 
+    band = bytearray()
+    band.extend(b"\x1d\x76\x30\x00")  # GS v 0, normal raster mode
+    band.extend(bytes([x_l, x_h, y_l, y_h]))
+    band.extend(raster)
+    return bytes(band)
+
+
+def build_escpos_raster_payload(image: Image.Image) -> bytes:
+    """Build an ESC/POS GS v 0 raster payload from a 1-bit thermal image.
+
+    Kitchen slips and cashier receipts both use this helper. Images taller than
+    ``RASTER_BAND_HEIGHT_PX`` are split into bands so long receipts do not stall
+    as one giant bitmap the way a short kitchen slip never would.
+    """
+    bw = image.convert("1")
+    width, height = bw.size
+
     payload = bytearray()
-    payload.extend(b"\x1b\x40")  # initialize
-    payload.extend(b"\x1d\x76\x30\x00")  # GS v 0, normal raster mode
-    payload.extend(bytes([x_l, x_h, y_l, y_h]))
-    payload.extend(raster)
+    payload.extend(b"\x1b\x40")  # initialize once
+    y0 = 0
+    while y0 < height:
+        band_h = min(RASTER_BAND_HEIGHT_PX, height - y0)
+        band = bw.crop((0, y0, width, y0 + band_h))
+        payload.extend(_raster_band_bytes(band))
+        y0 += band_h
     payload.extend(b"\n\n")
     payload.extend(b"\x1d\x56\x00")  # full cut
     return bytes(payload)

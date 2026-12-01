@@ -117,7 +117,9 @@ def build_receipt_text(
         else:
             line_display = max(line_total - (unit_tax * qty), 0.0)
         display_name = f"{name} (ပါဆယ်)" if bool(item.get("is_takeaway")) else name
-        lines.append(f"{qty}x {display_name}")
+        # Same density idea as kitchen image slips: one row per sold line so the
+        # cashier receipt raster stays shorter (faster thermal draw).
+        lines.append(f"{qty}x {display_name}  {_money(line_display)}")
         for raw in item.get("selected_modifiers") or []:
             if not isinstance(raw, dict):
                 continue
@@ -142,7 +144,6 @@ def build_receipt_text(
         note = str(item.get("note") or item.get("special_instructions") or "").strip()
         if note:
             lines.append(f"    *** Note: {note} ***")
-        lines.append(f"    {_money(line_display)}")
 
     if len(section_ids) > 1:
         by_order: dict[int, list] = {oid: [] for oid in section_ids}

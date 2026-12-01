@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-01 — Cashier Image receipts match kitchen speed path
+
+### Summary
+Kitchen felt faster after Image densify; cashier receipts stayed slow because they are taller and were still sent as one giant GS v 0 bitmap. Cashier now uses the same pattern: compact one-line item amounts + shared banded raster (256 px) for kitchen and cashier.
+
+### Changed
+- `services/printing/receipt.py` — qty/name/pre-tax amount on one line
+- `services/printing/ticket.py` — tall images split into GS v 0 bands
+- Specs + receipt/kitchen print tests (+ compact receipt image height)
+
 ## 2026-12-01 — Waiter phone: Cart/Submit above Menu
 
 ### Summary

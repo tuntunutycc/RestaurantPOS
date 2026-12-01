@@ -363,6 +363,59 @@ def test_escpos_raster_payload_non_empty():
     assert len(payload) > 100
 
 
+def test_escpos_raster_payload_splits_tall_images_into_bands():
+    """Cashier receipts are tall; band GS v 0 like short kitchen slips, not one blob."""
+    from services.printing.ticket import RASTER_BAND_HEIGHT_PX
+
+    image = Image.new("1", (384, RASTER_BAND_HEIGHT_PX * 2 + 40), 255)
+    payload = build_escpos_raster_payload(image)
+    marker = b"\x1d\x76\x30\x00"
+    assert payload.count(marker) == 3
+    assert payload.startswith(b"\x1b\x40")
+    assert payload.endswith(b"\n\n\x1d\x56\x00")
+
+
+def test_cashier_receipt_image_stays_compact_like_kitchen():
+    """Same image density path as kitchen: one-line item amounts keep receipt shorter."""
+    from services.printing.image_renderer import render_ticket_image
+    from services.printing.receipt import build_receipt_text
+
+    text = build_receipt_text(
+        order_id=80,
+        served_by="mgmg",
+        cashier_name="koko",
+        location_label="Table 4",
+        items=[
+            {
+                "name": "မုန့်ဟင်းခါး",
+                "quantity": 1,
+                "subtotal": 4000.0,
+                "selected_modifiers": [{"name": "Egg", "price": 500, "quantity": 1}],
+                "note": "အချိုလျှော့",
+            },
+            {"name": "Tea", "quantity": 1, "subtotal": 1500.0, "is_takeaway": True},
+        ],
+        subtotal=5500.0,
+        discount_amount=0.0,
+        tax_amount=0.0,
+        grand_total=5500.0,
+        payment_method="cash",
+        amount_tendered=6000.0,
+        change_amount=500.0,
+        created_at="2026-12-01 14:30",
+        voucher_no="20261201-0001",
+    )
+    image = render_ticket_image(text, paper_width_px=576)
+    payload = build_escpos_raster_payload(image)
+    assert "1x မုန့်ဟင်းခါး  4000.00" in text
+    assert "1x Tea (ပါဆယ်)  1500.00" in text
+    assert image.size[0] == 576
+    # Two-line amounts used to push similar receipts well over this; keep headroom.
+    assert image.size[1] < 720
+    assert payload.count(b"\x1d\x76\x30\x00") >= 1
+    assert image.histogram()[0] > 0
+
+
 def test_admin_kitchen_printer_settings_api(client, auth_headers):
     get_res = client.get("/api/admin/kitchen-printers", headers=auth_headers("admin"))
     assert get_res.status_code == 200, get_res.text

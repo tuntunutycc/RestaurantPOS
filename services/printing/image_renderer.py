@@ -1,4 +1,4 @@
-"""Render kitchen tickets as thermal-printer-friendly images."""
+"""Render kitchen tickets and cashier receipts as thermal-friendly images."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from services.printing.ticket import banner_text, is_banner_line
 
 logger = logging.getLogger(__name__)
 
-# Tuned for 80mm image-mode speed: smaller raster → less ESC/POS data + faster
-# thermal draw, while keeping Myanmar kitchen slips readable.
+# Tuned for 80mm image-mode speed (kitchen + cashier): smaller raster → less
+# ESC/POS data + faster thermal draw, while keeping Myanmar text readable.
 DEFAULT_FONT_SIZE = 22
 LINE_GAP_PX = 4
 # Banner lines (e.g. "COPY 2 / 3"): white text on a full-width black bar.

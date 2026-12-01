@@ -77,6 +77,7 @@ The shop name, address, phone, thank-you line and footer note on the receipt are
 - Identity: `Subtotal − Discount + Tax = Grand Total` (when order-level discount is included in Discount).
 - Do **not** label tax-inclusive line totals as “Subtotal” while also listing Tax again (that made Grand look wrong).
 - **Per-line amount on receipt / checkout pane** = pre-tax (`line.subtotal − unit_tax × qty`), matching review #18.
+- **Printed receipt item row** keeps qty, name, and pre-tax amount on **one line** (e.g. `1x Tea  1500.00`) so Image-mode rasters stay shorter — same density idea as kitchen slips. Modifiers and notes stay on following lines.
 - **Line notes** (`note` / special instructions) print under the item on the receipt (review #24), same idea as kitchen `*** Note: … ***`.
 - Payment / tender validation stays on tax-inclusive line subtotals (unchanged).
 
