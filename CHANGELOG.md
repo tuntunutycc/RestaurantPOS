@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 — Waiter phone: Cart/Submit above Menu
+
+### Summary
+On phone, Add More / cart focus landed below a 100+ item menu, so staff scrolled the whole menu to reach categories again. Mobile page order is now **Table → Cart/Submit → Menu**; `md+` still menu left / tables+cart right.
+
+### Changed
+- `static/waiter.html` — mobile `order-*` (cart `order-2`, menu `order-3`); desktop `md:order-1` / `md:order-2` kept
+
 ## 2026-12-01 — Faster 80mm Image-mode slips (Myanmar kept)
 
 ### Summary
