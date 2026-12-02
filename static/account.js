@@ -25,15 +25,13 @@
     return Math.floor(ms / 86400000) + 1;
   }
 
+  // Myanmar ledger day, same as the server's account window.
   function getOldestAllowedDate() {
-    const oldest = new Date();
-    oldest.setDate(oldest.getDate() - (ACCOUNT_MAX_DAYS - 1));
-    oldest.setHours(0, 0, 0, 0);
-    return oldest;
+    return parseDateOnly(window.myanmarDay.addDaysIso(window.myanmarDay.todayIso(), -(ACCOUNT_MAX_DAYS - 1)));
   }
 
   function applyDatePickerBounds() {
-    const today = formatDateInput(new Date());
+    const today = window.myanmarDay.todayIso();
     const minDate = formatDateInput(getOldestAllowedDate());
     const startEl = document.getElementById("account-start-date");
     const endEl = document.getElementById("account-end-date");
@@ -118,7 +116,7 @@
   }
 
   async function loadCashierSalesToday() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = window.myanmarDay.todayIso();
     const res = await fetch(`/api/reports/sales/by-cashier?start_date=${today}&end_date=${today}`, {
       headers: window.auth.getAuthHeaders(),
     });
@@ -206,7 +204,7 @@
     try {
       await Promise.all([
         loadDailyChart(check.start, check.end),
-        loadMonthlyChart(Number(yearInput?.value) || new Date().getFullYear()),
+        loadMonthlyChart(Number(yearInput?.value) || window.myanmarDay.year()),
         loadCashierSalesRange(check.start, check.end),
       ]);
     } catch (e) {
@@ -215,15 +213,13 @@
   }
 
   function setDefaultHistoryDates() {
-    const today = new Date();
-    const start = new Date(today);
-    start.setDate(today.getDate() - 29);
+    const today = window.myanmarDay.todayIso();
     const startEl = document.getElementById("account-start-date");
     const endEl = document.getElementById("account-end-date");
     const yearEl = document.getElementById("account-year");
-    if (endEl) endEl.value = formatDateInput(today);
-    if (startEl) startEl.value = formatDateInput(start);
-    if (yearEl) yearEl.value = String(today.getFullYear());
+    if (endEl) endEl.value = today;
+    if (startEl) startEl.value = window.myanmarDay.addDaysIso(today, -29);
+    if (yearEl) yearEl.value = String(window.myanmarDay.year());
     applyDatePickerBounds();
   }
 
@@ -252,7 +248,33 @@
   const applyBtn = document.getElementById("btn-account-apply-filter");
   if (applyBtn) applyBtn.addEventListener("click", applyHistoryFilters);
 
+  // FR-A5b: live refresh (paid/cancelled WS events, focus, reconnect, Myanmar midnight).
+  async function refreshAccountLive() {
+    const tasks = [loadSummary(), loadCashierSalesToday()];
+    if (activeAccountTab === "history") tasks.push(applyHistoryFilters());
+    await Promise.allSettled(tasks);
+  }
+
+  function advanceDefaultsAtMidnight(prevDay, newDay) {
+    const startEl = document.getElementById("account-start-date");
+    const endEl = document.getElementById("account-end-date");
+    const yearEl = document.getElementById("account-year");
+    // Only move inputs that still hold the previous default; custom ranges stay.
+    if (endEl && endEl.value === prevDay) {
+      const wasDefaultStart = startEl && startEl.value === window.myanmarDay.addDaysIso(prevDay, -29);
+      endEl.value = newDay;
+      if (wasDefaultStart) startEl.value = window.myanmarDay.addDaysIso(newDay, -29);
+    }
+    const prevYear = Number(prevDay.slice(0, 4));
+    if (yearEl && Number(yearEl.value) === prevYear) yearEl.value = String(Number(newDay.slice(0, 4)));
+    applyDatePickerBounds();
+  }
+
   setDefaultHistoryDates();
   loadSummary();
   loadCashierSalesToday();
+  window.liveRefresh?.start({
+    onRefresh: refreshAccountLive,
+    onDayRollover: advanceDefaultsAtMidnight,
+  });
 })();

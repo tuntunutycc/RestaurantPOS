@@ -36,6 +36,12 @@ PYTHONPATH=. pytest tests/test_rbac.py::test_account_cannot_submit_orders \
 
 ---
 
+## Live refresh (UI e2e — `tests/test_live_refresh_e2e.py`)
+| # | Scenario | Expected |
+|---|----------|----------|
+| A1 | Account Overview open, a checkout happens | KPI total sales/orders update with no click |
+| A2 | Clock passes Myanmar midnight | `max` date + default end date advance; "today" lists reload |
+
 ## Manual — `/account` UI
 
 - [ ] Login as account → lands on `/account` (not `/counter`)

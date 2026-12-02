@@ -759,6 +759,17 @@ async def lifespan(app: FastAPI):
     try:
         from sqlalchemy import text
         with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE users "
+                    "ADD COLUMN can_cancel_orders BOOLEAN NOT NULL DEFAULT 1"
+                )
+            )
+    except Exception:
+        pass
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
             conn.execute(text("CREATE UNIQUE INDEX ix_users_pin_code ON users(pin_code)"))
     except Exception:
         pass

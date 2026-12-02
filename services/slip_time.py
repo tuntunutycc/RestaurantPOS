@@ -1,13 +1,15 @@
 """Format datetimes for printed kitchen / receipt slips.
 
 Order timestamps in the DB are stored as naive UTC (``datetime.utcnow`` defaults).
-Slips must show the POS machine's local wall clock so staff see the same time as
-the computer clock.
+Slips show Myanmar Standard Time (UTC+06:30), matching voucher calendar days —
+not the host OS timezone (which made print-test times look \"wrong\" on UTC servers).
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone, tzinfo
+
+from services.myanmar_time import MYANMAR_TZ
 
 
 def format_slip_datetime(
@@ -15,10 +17,7 @@ def format_slip_datetime(
     *,
     local_tz: tzinfo | None = None,
 ) -> str | None:
-    """Return ``YYYY-MM-DD HH:MM:SS`` in the host local timezone, or ``None``.
-
-    ``local_tz`` is for tests; production callers omit it so the OS timezone is used.
-    """
+    """Return ``YYYY-MM-DD HH:MM:SS`` in Myanmar time (or ``local_tz`` in tests)."""
     if value is None:
         return None
     if not isinstance(value, datetime):
@@ -28,5 +27,6 @@ def format_slip_datetime(
         aware = value.replace(tzinfo=timezone.utc)
     else:
         aware = value
-    local = aware.astimezone(local_tz) if local_tz is not None else aware.astimezone()
+    target = local_tz if local_tz is not None else MYANMAR_TZ
+    local = aware.astimezone(target)
     return local.strftime("%Y-%m-%d %H:%M:%S")

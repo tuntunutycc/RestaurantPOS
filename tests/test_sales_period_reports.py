@@ -17,7 +17,14 @@ def _add_paid_order(
     mobile: float | None,
     payment_method: str,
     status: str = "paid",
+    voucher_date: str | None = None,
 ):
+    from services.voucher import voucher_date_for
+
+    vd = voucher_date
+    if vd is None and status in ("paid", "completed"):
+        # Default ledger day from created_at (Myanmar), matching production checkout.
+        vd = voucher_date_for(created_at)
     order = Order(
         table_id=None,
         table_number=None,
@@ -29,6 +36,8 @@ def _add_paid_order(
         cash_amount=cash,
         mobile_money_amount=mobile,
         created_at=created_at,
+        voucher_date=vd if status in ("paid", "completed") else None,
+        voucher_seq=1 if status in ("paid", "completed") else None,
     )
     db_session.add(order)
     db_session.flush()
@@ -100,7 +109,8 @@ def test_daily_sales_period_aggregation(client, db_session, auth_headers):
 
 def test_monthly_sales_period_aggregation(client, db_session, auth_headers):
     mid = datetime(2026, 6, 15, 10, 0, 0)
-    end = datetime(2026, 6, 30, 18, 0, 0)
+    # 18:00 UTC on Jun 30 is already Jul 1 Myanmar — keep inside Jun MM day.
+    end = datetime(2026, 6, 30, 10, 0, 0)
     next_month = datetime(2026, 7, 1, 1, 0, 0)
     _add_paid_order(
         db_session,
@@ -169,20 +179,108 @@ def test_sales_period_rejects_bad_params(client, auth_headers):
     assert bad_monthly.status_code == 400
 
 
+def test_sales_period_attributes_by_voucher_date_across_myanmar_midnight(
+    client, db_session, auth_headers
+):
+    """Paid money follows checkout ledger day, not order-open created_at."""
+    # Opened Aug 20 23:00 Myanmar (UTC 16:30); paid after MM midnight → voucher Aug 21.
+    opened_before_midnight = datetime(2026, 8, 20, 16, 30, 0)
+    _add_paid_order(
+        db_session,
+        created_at=opened_before_midnight,
+        total=500.0,
+        tax=0.0,
+        cash=500.0,
+        mobile=0.0,
+        payment_method="cash",
+        voucher_date="20260821",
+    )
+    db_session.commit()
+
+    open_day = client.get(
+        "/api/reports/sales?period=daily&date=2026-08-20",
+        headers=auth_headers("admin"),
+    )
+    assert open_day.status_code == 200, open_day.text
+    assert open_day.json()["total_orders"] == 0
+    assert open_day.json()["grand_total_revenue"] == 0.0
+
+    pay_day = client.get(
+        "/api/reports/sales?period=daily&date=2026-08-21",
+        headers=auth_headers("admin"),
+    )
+    assert pay_day.status_code == 200, pay_day.text
+    body = pay_day.json()
+    assert body["total_orders"] == 1
+    assert body["grand_total_revenue"] == 500.0
+    assert body["total_cash"] == 500.0
+
+    chart = client.get(
+        "/api/reports/daily-sales?start_date=2026-08-20&end_date=2026-08-21",
+        headers=auth_headers("admin"),
+    )
+    assert chart.status_code == 200, chart.text
+    by_date = {row["date"]: row["total"] for row in chart.json()}
+    assert by_date.get("2026-08-20", 0.0) == 0.0
+    assert by_date.get("2026-08-21", 0.0) == 500.0
+
+
+def test_sales_period_legacy_null_voucher_uses_myanmar_created_at_window(
+    client, db_session, auth_headers
+):
+    """Null voucher_date paid rows still land on the Myanmar day of created_at."""
+    # UTC Sep 4 18:00 = Myanmar Sep 5 00:30 — belongs to ledger day 2026-09-05.
+    db_session.add(
+        Order(
+            table_id=None,
+            table_number=None,
+            order_type="takeaway",
+            status="paid",
+            total_amount=250.0,
+            tax_amount=0.0,
+            payment_method="cash",
+            cash_amount=250.0,
+            mobile_money_amount=0.0,
+            created_at=datetime(2026, 9, 4, 18, 0, 0),
+            voucher_date=None,
+            voucher_seq=None,
+        )
+    )
+    db_session.commit()
+
+    day = client.get(
+        "/api/reports/sales?period=daily&date=2026-09-05",
+        headers=auth_headers("admin"),
+    )
+    assert day.status_code == 200, day.text
+    assert day.json()["total_orders"] == 1
+    assert day.json()["grand_total_revenue"] == 250.0
+
+    prev = client.get(
+        "/api/reports/sales?period=daily&date=2026-09-04",
+        headers=auth_headers("admin"),
+    )
+    assert prev.status_code == 200, prev.text
+    assert prev.json()["total_orders"] == 0
+
+
 def test_sales_period_role_gate(client, auth_headers):
+    from services.myanmar_time import myanmar_calendar_date
+
     res = client.get(
         "/api/reports/sales?period=daily&date=2026-07-10",
         headers=auth_headers("cashier"),
     )
     assert res.status_code == 403
 
+    today = myanmar_calendar_date()
     account_ok = client.get(
-        f"/api/reports/sales?period=daily&date={datetime.utcnow().date().isoformat()}",
+        f"/api/reports/sales?period=daily&date={today.isoformat()}",
         headers=auth_headers("account"),
     )
     assert account_ok.status_code == 200
 
-    too_old = (datetime.utcnow().date() - timedelta(days=100)).isoformat()
+    too_old = (today - timedelta(days=100)).isoformat()
     account_blocked = client.get(
         f"/api/reports/sales?period=daily&date={too_old}",
         headers=auth_headers("account"),
@@ -191,6 +289,8 @@ def test_sales_period_role_gate(client, auth_headers):
 
 
 def test_overview_summary_and_breakdown_expose_tax_fields(client, db_session, auth_headers):
+    from services.voucher import voucher_date_for
+
     now = datetime.utcnow()
     _add_paid_order(
         db_session,
@@ -200,6 +300,7 @@ def test_overview_summary_and_breakdown_expose_tax_fields(client, db_session, au
         cash=700.0,
         mobile=400.0,
         payment_method="split",
+        voucher_date=voucher_date_for(now),
     )
     db_session.commit()
 

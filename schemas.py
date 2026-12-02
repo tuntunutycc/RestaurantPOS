@@ -38,6 +38,7 @@ class UserResponse(BaseModel):
     id: int
     username: str
     role: str
+    can_cancel_orders: bool = True
 
 
 class TokenResponse(BaseModel):
@@ -81,6 +82,8 @@ class UserCreateRequest(BaseModel):
     role: StaffRole
     pin_code: str | None = None
     password: str | None = None
+    # Meaningful for cashier (and any future cancel-capable staff). Ignored for account.
+    can_cancel_orders: bool | None = None
 
     @field_validator("pin_code")
     @classmethod
@@ -128,6 +131,7 @@ class UserAdminResponse(BaseModel):
     username: str
     role: str
     pin_code: str | None = None
+    can_cancel_orders: bool = True
     is_active: bool = True
 
 
@@ -1227,9 +1231,10 @@ class ItemSalesRow(BaseModel):
 
 
 class ItemSalesResponse(BaseModel):
-    """All items sold on one calendar day."""
+    """All items sold for a daily or monthly period (Myanmar voucher ledger day)."""
 
-    date: str
+    period: str = "daily"  # daily | monthly
+    date: str  # YYYY-MM-DD (daily) or YYYY-MM (monthly)
     items: List[ItemSalesRow] = Field(default_factory=list)
 
 
@@ -1377,6 +1382,31 @@ class DailyOrderHistoryResponse(BaseModel):
     date: str
     orders: List[DailyOrderHistoryOrder] = Field(default_factory=list)
     order_count: int = 0
+    grand_total: float = 0.0
+
+
+class DailyVoucherHistoryRow(BaseModel):
+    """One checkout voucher for the day (may span multiple Order IDs on table settle)."""
+
+    voucher_no: str
+    voucher_date: str | None = None
+    order_ids: List[int] = Field(default_factory=list)
+    order_count: int = 0
+    total_amount: float = 0.0
+    payment_method: str | None = None
+    cashier_name: str | None = None
+    created_at: datetime | None = None
+    order_type: str | None = None
+    table_id: int | None = None
+    customer_name: str | None = None
+
+
+class DailyVoucherHistoryResponse(BaseModel):
+    """Daily voucher browser (grouped paid checkouts)."""
+
+    date: str
+    vouchers: List[DailyVoucherHistoryRow] = Field(default_factory=list)
+    voucher_count: int = 0
     grand_total: float = 0.0
 
 

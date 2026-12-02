@@ -35,7 +35,10 @@ def _seed_paid_order(db_session, *, quantity: int = 1):
     db_session.add(menu_item)
     db_session.flush()
 
+    from services.voucher import voucher_date_for
+
     line_subtotal = 12.0 * quantity
+    now = datetime.utcnow()
     order = Order(
         table_id=table.id,
         table_number=table.id,
@@ -43,7 +46,11 @@ def _seed_paid_order(db_session, *, quantity: int = 1):
         status="paid",
         total_amount=line_subtotal + 0.6,
         tax_amount=0.6,
-        created_at=datetime.utcnow(),
+        created_at=now,
+        voucher_date=voucher_date_for(now),
+        voucher_seq=1,
+        payment_method="cash",
+        cash_amount=line_subtotal + 0.6,
     )
     db_session.add(order)
     db_session.flush()

@@ -37,7 +37,7 @@ Management needs a report: **per staff member**, how many promoted items they so
 | Promoted filter | `MenuItem.is_promoted == true` (join on current menu row; historical lines use `menu_item_id`) |
 | Attribution | `OrderItem.created_by_id` → staff who submitted the order batch |
 | Aggregation | `GROUP BY` user; `SUM(quantity)`, `SUM(subtotal)`, `COUNT(order_item.id)` |
-| Date window | `Order.created_at` within `[start_date 00:00, end_date+1 00:00)` UTC |
+| Date window | Myanmar ledger day via `Order.voucher_date` (`start_date`..`end_date`); null `voucher_date` falls back to `created_at` in the Myanmar day window |
 
 **Incentive use:** `quantity` and `total_sales` per staff row are the canonical inputs for management incentive calculations (rate applied outside POS).
 

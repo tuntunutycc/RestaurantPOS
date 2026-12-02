@@ -757,14 +757,16 @@ def test_copy_banner_in_escpos_text_is_double_size_reversed_and_reset():
     assert BANNER_PREFIX.strip().encode() not in payload
     after = payload[payload.index(b"=== KITCHEN TICKET ==="):]
     assert double not in after and reverse_on not in after
-    assert payload.endswith(b"\n\n\x1d\x56\x00")
+    assert payload.endswith(b"\x1b\x64\x06\x1d\x56\x00")
 
-    # A slip without copies is byte-for-byte what it was before this feature.
+    # A slip without copies keeps the same body; cut feed uses ESC d n + GS V.
     plain = build_batch_ticket_text(
         route="food", items=[{"item_name": "Mohinga", "quantity": 2}],
         table_number="5", order_id=7, created_at="x",
     )
-    assert build_escpos_text_payload(plain) == b"\x1b\x40" + plain.encode("utf-8") + b"\n\n\x1d\x56\x00"
+    assert build_escpos_text_payload(plain) == (
+        b"\x1b\x40" + plain.encode("utf-8") + b"\x1b\x64\x06\x1d\x56\x00"
+    )
 
 
 def test_copy_banner_in_image_mode_is_a_full_width_black_bar():
@@ -1033,7 +1035,7 @@ def test_receipt_is_the_same_in_both_modes(client, db_session, auth_headers, two
         # Order / voucher number, table and time differ between the two orders by design.
         return [
             line for line in text.splitlines()
-            if not re.match(r"\s*(Order:|Voucher:|Location:|Time:)", line)
+            if not re.match(r"\s*(Order:|Voucher:|Location:|Table:|Time:)", line)
         ]
 
     assert body(receipts[0]) == body(receipts[1])

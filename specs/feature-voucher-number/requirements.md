@@ -41,7 +41,7 @@ The owner wants the voucher (receipt) number to **restart at 1 every day** and t
 - The Print Jobs page and waiter screens keep `#<id>`.
 
 ## Known limits (stated so nobody is surprised)
-- **Order History and the sales reports still cut the day at UTC midnight** (06:30 Myanmar time), as before. Between 00:00 and 06:30 Myanmar time a voucher is dated with the new Myanmar day while the order still appears under the previous UTC day. Moving the reports to Myanmar days is a separate change (it touches every report) and is not part of this feature.
+- **Order History and paid sales reports use Myanmar `voucher_date`** (checkout ledger day). Legacy paid rows without `voucher_date` fall back to `created_at` inside the Myanmar day window.
 - The voucher date is the date of **checkout**, while Order History groups by the date the order was **opened**. An order opened before midnight and paid after midnight carries the later date.
 - Voucher numbers are not guaranteed gap-free if a database row is deleted by hand.
 

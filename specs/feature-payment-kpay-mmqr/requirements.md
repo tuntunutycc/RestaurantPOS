@@ -77,7 +77,7 @@ The owner wants to know, for each cashier, how much was taken in **Cash**, **KPa
 - Converting old `mobile_money` sales to KPay or MMQR.
 - Shift open/close, cash drawer counting, refunds.
 - Payment columns in the Excel export (existing gap, unchanged).
-- Report days are still UTC days of `created_at`, like every other report.
+- Paid report day windows use Myanmar `voucher_date` (checkout ledger day); legacy null `voucher_date` falls back to `created_at` inside the same Myanmar day.
 
 ## Related
 - `specs/feature-split-payment/` (two-method split; superseded where it says Cash + Mobile Money)

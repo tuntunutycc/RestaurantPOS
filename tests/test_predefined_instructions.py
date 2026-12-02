@@ -1,10 +1,15 @@
 """CRUD tests for predefined instruction quick tags."""
 
 from models import PredefinedInstruction
-from services.predefined_instructions import DEFAULT_PREDEFINED_INSTRUCTIONS
+from services.predefined_instructions import (
+    DEFAULT_PREDEFINED_INSTRUCTIONS,
+    list_visible_predefined_instructions,
+    seed_predefined_instructions,
+)
 
 
-def test_list_seeds_defaults(client, auth_headers):
+def test_startup_seed_then_list(client, db_session, auth_headers):
+    seed_predefined_instructions(db_session, force=True)
     res = client.get("/api/predefined-instructions", headers=auth_headers("waiter"))
     assert res.status_code == 200, res.text
     body = res.json()
@@ -12,6 +17,22 @@ def test_list_seeds_defaults(client, auth_headers):
     texts = {row["text"] for row in body}
     for default in DEFAULT_PREDEFINED_INSTRUCTIONS:
         assert default in texts
+    # Internal marker must never leak to the API.
+    assert all(not t.startswith("__pos_") for t in texts)
+
+
+def test_delete_all_does_not_reseed_on_list(client, db_session, auth_headers):
+    seed_predefined_instructions(db_session, force=True)
+    visible = list_visible_predefined_instructions(db_session)
+    assert visible
+    for row in visible:
+        client.delete(
+            f"/api/predefined-instructions/{row.id}",
+            headers=auth_headers("admin"),
+        )
+    again = client.get("/api/predefined-instructions", headers=auth_headers("waiter"))
+    assert again.status_code == 200, again.text
+    assert again.json() == []
 
 
 def test_admin_create_and_delete(client, auth_headers, db_session):

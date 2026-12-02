@@ -102,12 +102,18 @@ def create_user(
     _assert_pin_available(db, body.pin_code)
 
     password_seed = "changeme"
+    # Cashiers default to cancel-enabled; other staff roles stay off unless set.
+    if body.can_cancel_orders is not None:
+        can_cancel = bool(body.can_cancel_orders)
+    else:
+        can_cancel = body.role == "cashier"
 
     user = User(
         username=username,
         role=body.role,
         pin_code=body.pin_code if body.role in PIN_ROLES else None,
         password_hash=hash_password(password_seed),
+        can_cancel_orders=can_cancel if body.role == "cashier" else False,
     )
     db.add(user)
     try:
@@ -158,6 +164,11 @@ def update_user(
     user.username = username
     user.role = body.role
     user.pin_code = body.pin_code if body.role in PIN_ROLES else None
+    if body.role == "cashier":
+        if body.can_cancel_orders is not None:
+            user.can_cancel_orders = bool(body.can_cancel_orders)
+    else:
+        user.can_cancel_orders = False
 
     try:
         if actor.role == ROLE_ADMIN:

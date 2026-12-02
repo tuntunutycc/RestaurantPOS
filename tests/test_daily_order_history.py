@@ -180,3 +180,5 @@ def test_order_history_page_routes():
             res = client.get(path)
             assert res.status_code == 200, path
             assert "Daily Order History" in res.text
+            assert 'id="btn-history-home"' in res.text
+            assert "← Home" in res.text

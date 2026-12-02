@@ -261,7 +261,7 @@ def test_receipt_marks_takeaway_lines():
         created_at="2026-11-14 20:05",
         cashier_name="cashier1",
     )
-    assert "Location: F1" in text
+    assert "Table: F1" in text
     assert "1x မုန့်ဟင်းခါး  1000.00" in text
     assert "2x မုန့်ဟင်းခါး (ပါဆယ်)  2400.00" in text
     assert "+ ပဲကြော်" in text

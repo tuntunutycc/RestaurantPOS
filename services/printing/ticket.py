@@ -107,10 +107,12 @@ def _item_body_lines(
     note: str | None = None,
     selected_modifiers=None,
     is_takeaway: bool = False,
+    line_no: int | None = None,
 ) -> list[str]:
     note_value = (note or "").strip()
     name = f"{item_name} (ပါဆယ်)" if is_takeaway else item_name
-    lines = [f"{quantity}x {name}"]
+    prefix = f"#{int(line_no)} " if line_no is not None else ""
+    lines = [f"{prefix}{quantity}x {name}"]
     lines.extend(_modifier_ticket_lines(selected_modifiers))
     if note_value:
         lines.append(f"   *** Note: {note_value} ***")
@@ -152,7 +154,9 @@ def build_ticket_text(
             is_takeaway=is_takeaway,
         )
     )
-    lines.extend(["---------------------------------", "[ --- CUT TICKET --- ]", ""])
+    lines.extend(
+        ["---------------------------------", "", "", "[ --- CUT TICKET --- ]", ""]
+    )
     return "\n".join(lines)
 
 
@@ -199,20 +203,40 @@ def build_batch_ticket_text(
     if not body_items:
         lines.append("(no items)")
     else:
-        for index, raw in enumerate(body_items):
-            if index > 0:
+        total_qty = 0
+        for raw in body_items:
+            try:
+                q = int(raw.get("quantity") or 1)
+            except (TypeError, ValueError):
+                q = 1
+            if q < 1:
+                q = 1
+            total_qty += q
+        lines.append(f"Items: {total_qty}  (lines: {len(body_items)})")
+        lines.append("---------------------------------")
+        for index, raw in enumerate(body_items, start=1):
+            if index > 1:
                 lines.append("---------------------------------")
+            try:
+                qty = int(raw.get("quantity") or 1)
+            except (TypeError, ValueError):
+                qty = 1
+            if qty < 1:
+                qty = 1
             lines.extend(
                 _item_body_lines(
                     item_name=str(raw.get("item_name") or ""),
-                    quantity=int(raw.get("quantity") or 1),
+                    quantity=qty,
                     note=raw.get("note"),
                     selected_modifiers=raw.get("selected_modifiers") or [],
                     is_takeaway=bool(raw.get("is_takeaway")),
+                    line_no=index,
                 )
             )
 
-    lines.extend(["---------------------------------", "[ --- CUT TICKET --- ]", ""])
+    lines.extend(
+        ["---------------------------------", "", "", "[ --- CUT TICKET --- ]", ""]
+    )
     return "\n".join(lines)
 
 
@@ -241,6 +265,21 @@ def _escpos_text_with_banners(text: str) -> bytes:
     return bytes(body)
 
 
+# Print head sits below the cutter on most 58/80mm POS printers. Two LFs leave
+# the last glyphs under the blade (~½ character cut off). ESC d n advances
+# paper reliably before GS V; raster path also pads the bitmap.
+CUT_FEED_LINES = 6
+# ~3–4 body lines at the compact ~22px image density (kitchen + cashier).
+CUT_MARGIN_PX = 96
+
+
+def _append_feed_and_cut(payload: bytearray) -> None:
+    """Feed past the cutter, then full-cut (GS V 0)."""
+    n = max(0, min(int(CUT_FEED_LINES), 255))
+    payload.extend(bytes([0x1B, 0x64, n]))  # ESC d n
+    payload.extend(b"\x1d\x56\x00")  # GS V 0 full cut
+
+
 def build_escpos_text_payload(text: str) -> bytes:
     """Minimal ESC/POS payload: initialize, UTF-8 text, feed, full cut."""
     payload = bytearray()
@@ -249,8 +288,7 @@ def build_escpos_text_payload(text: str) -> bytes:
         payload.extend(_escpos_text_with_banners(text))
     else:
         payload.extend(text.encode("utf-8"))
-    payload.extend(b"\n\n")
-    payload.extend(b"\x1d\x56\x00")  # GS V 0 full cut
+    _append_feed_and_cut(payload)
     return bytes(payload)
 
 
@@ -301,6 +339,12 @@ def build_escpos_raster_payload(image: Image.Image) -> bytes:
     """
     bw = image.convert("1")
     width, height = bw.size
+    margin = max(0, int(CUT_MARGIN_PX))
+    if margin:
+        padded = Image.new("1", (width, height + margin), 1)  # white
+        padded.paste(bw, (0, 0))
+        bw = padded
+        height = bw.size[1]
 
     payload = bytearray()
     payload.extend(b"\x1b\x40")  # initialize once
@@ -310,6 +354,5 @@ def build_escpos_raster_payload(image: Image.Image) -> bytes:
         band = bw.crop((0, y0, width, y0 + band_h))
         payload.extend(_raster_band_bytes(band))
         y0 += band_h
-    payload.extend(b"\n\n")
-    payload.extend(b"\x1d\x56\x00")  # full cut
+    _append_feed_and_cut(payload)
     return bytes(payload)

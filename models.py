@@ -373,6 +373,8 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     role = Column(String(32), nullable=False, index=True)
     pin_code = Column(String(4), unique=True, nullable=True, index=True)
+    # Admin-togglable cancel ACL (cashiers). Root/admin always allowed in handlers.
+    can_cancel_orders = Column(Boolean, nullable=False, default=True)
     is_deleted = Column(Boolean, nullable=False, default=False, index=True)
     deleted_at = Column(DateTime, nullable=True)
     created_order_items = relationship(

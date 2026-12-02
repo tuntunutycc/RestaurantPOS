@@ -4,7 +4,9 @@
   let ordersById = {};
   /** @type {any[]} last successful load (before Order # / voucher search filter) */
   let loadedOrders = [];
-  /** @type {{ order_count?: number, grand_total?: number } | null} */
+  /** @type {any[]} */
+  let loadedVouchers = [];
+  /** @type {{ order_count?: number, grand_total?: number, voucher_count?: number } | null} */
   let loadedSummary = null;
 
   (function guard() {
@@ -13,6 +15,15 @@
     if (!window.auth.requireRole(['root', 'admin', 'cashier'])) return;
     window.auth.renderNav('pos-nav');
     window.auth.consumeUnauthorizedFlag();
+  })();
+
+  (function bindHistoryHome() {
+    const btn = document.getElementById('btn-history-home');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const role = String(window.auth?.getUser?.()?.role || '').toLowerCase();
+      window.location.href = role === 'cashier' ? '/counter?tab=cashier' : '/counter';
+    });
   })();
 
   function escapeHtml(text) {
@@ -26,12 +37,9 @@
     return Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  // Myanmar ledger day (matches voucher_date), not the device clock.
   function todayIsoDate() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return window.myanmarDay.todayIso();
   }
 
   function formatTime(iso) {
@@ -70,6 +78,30 @@
     return (el?.value || 'paid').trim() || 'paid';
   }
 
+  function selectedViewMode() {
+    const el = document.getElementById('history-view-mode');
+    return (el?.value || 'orders').trim() === 'vouchers' ? 'vouchers' : 'orders';
+  }
+
+  function syncHistoryViewChrome() {
+    const vouchers = selectedViewMode() === 'vouchers';
+    document.getElementById('history-orders-wrap')?.classList.toggle('hidden', vouchers);
+    document.getElementById('history-vouchers-wrap')?.classList.toggle('hidden', !vouchers);
+    const statusWrap = document.getElementById('history-status-wrap');
+    if (statusWrap && canViewCancelledHistory()) {
+      statusWrap.classList.toggle('hidden', vouchers);
+    }
+    const countLabel = document.getElementById('history-count-label');
+    if (countLabel && !countLabel.querySelector('#history-order-count')) {
+      /* keep structure */
+    }
+    if (countLabel) {
+      const strong = document.getElementById('history-order-count');
+      const n = strong ? strong.outerHTML : '<strong id="history-order-count" class="text-slate-800">0</strong>';
+      countLabel.innerHTML = vouchers ? `Vouchers: ${n}` : `Orders: ${n}`;
+    }
+  }
+
   function historyQuery() {
     const params = new URLSearchParams();
     params.set('date', selectedDate());
@@ -94,33 +126,59 @@
     return parts.length ? parts.join(' · ') : '—';
   }
 
-  async function loadHistory() {
+  /**
+   * @param {{ silent?: boolean }} [opts] silent = live refresh: no "Loading…" flash,
+   *   no toasts/error rows on failure (last good data stays on screen).
+   */
+  async function loadHistory(opts) {
+    const silent = !!(opts && opts.silent === true);
     const date = selectedDate();
-    const body = document.getElementById('history-orders-body');
+    const mode = selectedViewMode();
+    syncHistoryViewChrome();
+    const body =
+      mode === 'vouchers'
+        ? document.getElementById('history-vouchers-body')
+        : document.getElementById('history-orders-body');
     if (!date) {
-      if (window.toast?.error) window.toast.error('Pick a date first.');
+      if (!silent && window.toast?.error) window.toast.error('Pick a date first.');
       return;
     }
-    if (body) {
-      body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>';
+    if (body && !silent) {
+      const cols = mode === 'vouchers' ? 6 : 8;
+      body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>`;
     }
     try {
-      const res = await fetch(`${API_BASE}/api/orders/daily-history?${historyQuery()}`, {
+      const path =
+        mode === 'vouchers'
+          ? `/api/orders/daily-vouchers?${historyQuery()}`
+          : `/api/orders/daily-history?${historyQuery()}`;
+      const res = await fetch(`${API_BASE}${path}`, {
         headers: { ...window.auth.getAuthHeaders() },
       });
       if (window.auth?.checkUnauthorized?.(res)) return;
       const data = await res.json().catch(() => ({}));
+      // The user may have changed date/view while this request was in flight.
+      if (silent && (date !== selectedDate() || mode !== selectedViewMode())) return;
       if (!res.ok) {
+        if (silent) return;
         const msg = data.detail || 'Failed to load order history';
         if (window.toast?.error) window.toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
-        if (body) body.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
+        if (body) {
+          const cols = mode === 'vouchers' ? 6 : 8;
+          body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
+        }
         return;
       }
-      renderHistory(data);
+      if (mode === 'vouchers') renderVoucherHistory(data);
+      else renderHistory(data);
     } catch (err) {
       console.error(err);
+      if (silent) return;
       if (window.toast?.error) window.toast.error('Failed to load order history');
-      if (body) body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>';
+      if (body) {
+        const cols = mode === 'vouchers' ? 6 : 8;
+        body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>`;
+      }
     }
   }
 
@@ -157,6 +215,7 @@
 
   function renderHistory(data) {
     loadedOrders = Array.isArray(data?.orders) ? data.orders.slice() : [];
+    loadedVouchers = [];
     loadedSummary = {
       order_count: data?.order_count ?? loadedOrders.length,
       grand_total: data?.grand_total ?? 0,
@@ -168,7 +227,72 @@
     renderFilteredHistory();
   }
 
+  function renderVoucherHistory(data) {
+    loadedVouchers = Array.isArray(data?.vouchers) ? data.vouchers.slice() : [];
+    loadedOrders = [];
+    loadedSummary = {
+      voucher_count: data?.voucher_count ?? loadedVouchers.length,
+      grand_total: data?.grand_total ?? 0,
+    };
+    renderFilteredVouchers();
+  }
+
+  function voucherMatchesSearch(row, q) {
+    if (!q) return true;
+    const voucher = String(row.voucher_no || '').toLowerCase();
+    const ids = (row.order_ids || []).map((id) => String(id));
+    const bare = q.replace(/^#/, '');
+    if (voucher && (voucher === q || voucher.includes(q))) return true;
+    if (/^\d+$/.test(bare) && ids.includes(bare)) return true;
+    return false;
+  }
+
+  function renderFilteredVouchers() {
+    syncHistoryViewChrome();
+    const q = searchQuery();
+    const rows = loadedVouchers.filter((r) => voucherMatchesSearch(r, q));
+    const countEl = document.getElementById('history-order-count');
+    const totalEl = document.getElementById('history-grand-total');
+    if (q) {
+      if (countEl) countEl.textContent = `${rows.length} / ${loadedVouchers.length}`;
+      const filteredTotal = rows.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
+      if (totalEl) totalEl.textContent = formatMoney(filteredTotal);
+    } else {
+      if (countEl) countEl.textContent = String(loadedSummary?.voucher_count ?? loadedVouchers.length);
+      if (totalEl) totalEl.textContent = formatMoney(loadedSummary?.grand_total ?? 0);
+    }
+    const body = document.getElementById('history-vouchers-body');
+    if (!body) return;
+    if (!loadedVouchers.length) {
+      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No vouchers for this day.</td></tr>';
+      return;
+    }
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No voucher match.</td></tr>';
+      return;
+    }
+    body.innerHTML = rows
+      .map((r) => {
+        const ids = (r.order_ids || []).map((id) => `#${id}`).join(', ');
+        return `
+        <tr class="border-b border-slate-100 hover:bg-slate-50">
+          <td class="px-4 py-2 font-medium font-mono text-xs">${escapeHtml(r.voucher_no || '—')}</td>
+          <td class="px-4 py-2 font-mono text-xs">${escapeHtml(ids || '—')}</td>
+          <td class="px-4 py-2">${escapeHtml(formatTime(r.created_at))}</td>
+          <td class="px-4 py-2">${escapeHtml(r.cashier_name || '—')}</td>
+          <td class="px-4 py-2">${escapeHtml(r.payment_method || '—')}</td>
+          <td class="px-4 py-2 text-right">${escapeHtml(formatMoney(r.total_amount))}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+
   function renderFilteredHistory() {
+    if (selectedViewMode() === 'vouchers') {
+      renderFilteredVouchers();
+      return;
+    }
+    syncHistoryViewChrome();
     const q = searchQuery();
     const orders = loadedOrders.filter((o) => orderMatchesSearch(o, q));
     const countEl = document.getElementById('history-order-count');
@@ -377,15 +501,35 @@
   }
 
   document.getElementById('history-date').value = todayIsoDate();
-  document.getElementById('btn-load-history')?.addEventListener('click', loadHistory);
+  document.getElementById('btn-load-history')?.addEventListener('click', () => loadHistory());
   document.getElementById('btn-export-excel')?.addEventListener('click', exportExcel);
   document.getElementById('btn-close-history-detail')?.addEventListener('click', closeDetail);
   document.getElementById('history-detail-modal')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeDetail();
   });
   document.getElementById('history-order-search')?.addEventListener('input', () => {
-    if (loadedOrders.length) renderFilteredHistory();
+    if (selectedViewMode() === 'vouchers') {
+      if (loadedVouchers.length) renderFilteredVouchers();
+    } else if (loadedOrders.length) {
+      renderFilteredHistory();
+    }
   });
+  document.getElementById('history-view-mode')?.addEventListener('change', () => {
+    syncHistoryViewChrome();
+    loadHistory();
+  });
+  syncHistoryViewChrome();
 
-  if (window.auth?.getToken?.()) loadHistory();
+  if (window.auth?.getToken?.()) {
+    loadHistory();
+    // FR-H-LIVE: refresh silently on paid/cancelled events, focus, reconnect, Myanmar midnight.
+    window.liveRefresh?.start({
+      onRefresh: () => loadHistory({ silent: true }),
+      onDayRollover: (prevDay, newDay) => {
+        // Only follow the day if the picker still shows the previous "today".
+        const el = document.getElementById('history-date');
+        if (el && el.value === prevDay) el.value = newDay;
+      },
+    });
+  }
 })();

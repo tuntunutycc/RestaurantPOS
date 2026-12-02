@@ -633,3 +633,255 @@ def test_ui_admin_menu_create_visible_to_waiter(e2e_server, browser_module):
         page.wait_for_timeout(800)
     assert page.get_by_text(new_name, exact=False).count() >= 1
     context.close()
+
+
+# —— Cashier tender fields stay editable (Backspace must not snap back to Grand Total) ——
+
+
+def _open_cashier_checkout_for_new_table(e2e_server, browser_module, table_name: str):
+    """Open an unpaid 1000 Ks dine-in bill on a fresh table and select it in Counter."""
+    base = e2e_server["base"]
+    seed = e2e_server["seed"]
+    root_h = {"Authorization": f"Bearer {seed['root_token']}"}
+    with httpx.Client(base_url=base, timeout=15.0) as client:
+        zone = client.post("/api/zones", headers=root_h, json={"name": f"TP-Z-{uuid.uuid4().hex[:6]}"})
+        assert zone.status_code == 200, zone.text
+        table = client.post(
+            "/api/tables",
+            headers=root_h,
+            json={"name": table_name, "zone_id": zone.json()["id"]},
+        )
+        assert table.status_code == 200, table.text
+        pin = client.post(
+            "/api/auth/login-pin",
+            json={"pin_code": "1111", "device_id": f"e2e-tender-{uuid.uuid4().hex[:6]}"},
+        )
+        assert pin.status_code == 200, pin.text
+        wh = {"Authorization": f"Bearer {pin.json()['access_token']}"}
+        sub = client.post(
+            "/api/orders/submit",
+            headers=wh,
+            json={
+                "table_id": table.json()["id"],
+                "order_type": "dine_in",
+                "items": [
+                    {"menu_item_id": seed["food_id"], "quantity": 1, "selected_modifiers": []}
+                ],
+            },
+        )
+        assert sub.status_code == 200, sub.text
+
+    context = browser_module.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    _pin_login(page, base, "2222")
+    page.goto(f"{base}/counter", wait_until="domcontentloaded")
+    page.wait_for_timeout(800)
+    billing = page.get_by_role("button", name="Cashier / Billing")
+    if billing.count():
+        billing.first.click()
+        page.wait_for_timeout(500)
+    page.get_by_text(table_name, exact=True).first.click()
+    page.wait_for_function(
+        "() => typeof selectedOrderId !== 'undefined' && selectedOrderId != null",
+        timeout=10000,
+    )
+    return context, page
+
+
+def _clear_with_backspace(page, selector: str):
+    page.locator(selector).click()
+    page.keyboard.press("End")
+    for _ in range(len(page.locator(selector).input_value()) + 2):
+        page.keyboard.press("Backspace")
+
+
+def test_ui_cashier_tender_fields_editable_cash_kpay_mmqr_split(e2e_server, browser_module):
+    name = f"TP-{uuid.uuid4().hex[:4]}"
+    context, page = _open_cashier_checkout_for_new_table(e2e_server, browser_module, name)
+    tender = "#amount-tendered"
+    confirm = "#btn-process-payment"
+
+    # Cash: default fills the bill, but Backspace-to-empty and typing a custom amount must stick.
+    page.locator('.payment-method-btn[data-payment-method="cash"]').click()
+    assert page.locator(tender).input_value() == "1000"
+    _clear_with_backspace(page, tender)
+    assert page.locator(tender).input_value() == ""
+    page.keyboard.type("1500")
+    assert page.locator(tender).input_value() == "1500"
+    assert "500" in page.locator("#change-amount").inner_text()
+    assert page.locator(confirm).is_enabled()
+
+    # KPay / MMQR: same — field stays editable; Confirm only when exactly the bill.
+    for method in ("kpay", "mmqr"):
+        page.locator(f'.payment-method-btn[data-payment-method="{method}"]').click()
+        assert page.locator(tender).input_value() == "1000"
+        _clear_with_backspace(page, tender)
+        assert page.locator(tender).input_value() == ""
+        page.keyboard.type("900")
+        assert page.locator(tender).input_value() == "900"
+        assert page.locator(confirm).is_disabled()
+        _clear_with_backspace(page, tender)
+        page.keyboard.type("1000")
+        assert page.locator(tender).input_value() == "1000"
+        assert page.locator(confirm).is_enabled()
+
+    # Split: Cash Tendered can be cleared and retyped (overpay → change).
+    page.locator('.payment-method-btn[data-payment-method="split"]').click()
+    assert page.locator("#split-cash-amount").input_value() == "1000"
+    _clear_with_backspace(page, "#split-cash-amount")
+    assert page.locator("#split-cash-amount").input_value() == ""
+    page.keyboard.type("1200")
+    assert page.locator("#split-cash-amount").input_value() == "1200"
+    assert page.locator(confirm).is_enabled()
+
+    context.close()
+
+
+# —— Admin Dashboard "Today's overview" must not keep yesterday's data ——
+
+
+def _root_page_on_dashboard(e2e_server, browser_module, *, install_clock: bool = False):
+    base = e2e_server["base"]
+    with httpx.Client(base_url=base, timeout=15.0) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "root", "password": "root123", "device_id": f"e2e-ov-{uuid.uuid4().hex[:6]}"},
+        )
+        assert login.status_code == 200, login.text
+        data = login.json()
+    context = browser_module.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script(
+        "localStorage.setItem('pos_token', %r); localStorage.setItem('pos_user', %r);"
+        % (data["access_token"], __import__("json").dumps(data["user"]))
+    )
+    page = context.new_page()
+    summary_calls: list[str] = []
+    page.on(
+        "request",
+        lambda req: summary_calls.append(req.url) if "/api/reports/summary/today" in req.url else None,
+    )
+    if install_clock:
+        page.clock.install()
+    page.goto(f"{base}/counter", wait_until="domcontentloaded")
+    page.wait_for_timeout(800)
+    page.locator("#tab-dashboard").click()
+    page.wait_for_function(
+        "() => document.getElementById('kpi-total-sales') && document.getElementById('kpi-total-sales').textContent.trim() !== ''",
+        timeout=10000,
+    )
+    return context, page, summary_calls
+
+
+def test_ui_overview_refreshes_after_myanmar_midnight(e2e_server, browser_module):
+    """Page left open overnight: the 30s day-watch reloads Today's overview at rollover."""
+    context, page, calls = _root_page_on_dashboard(e2e_server, browser_module, install_clock=True)
+    page.wait_for_timeout(300)
+    before = len(calls)
+    key_before = page.evaluate("overviewLoadedDayKey")
+    assert key_before
+
+    # Jump the browser clock ~25h ahead = definitely past the next Myanmar midnight.
+    page.clock.fast_forward(25 * 60 * 60 * 1000)
+    page.wait_for_function(
+        "(before) => overviewLoadedDayKey !== before",
+        arg=key_before,
+        timeout=10000,
+    )
+    page.wait_for_timeout(500)
+    assert len(calls) > before, "overview did not re-fetch summary/today after day change"
+    context.close()
+
+
+def test_ui_overview_refreshes_after_payment(e2e_server, browser_module):
+    """A checkout while Dashboard is open updates Today's overview without reloading the page."""
+    base = e2e_server["base"]
+    seed = e2e_server["seed"]
+    context, page, calls = _root_page_on_dashboard(e2e_server, browser_module)
+    before = len(calls)
+
+    with httpx.Client(base_url=base, timeout=15.0) as client:
+        root_h = {"Authorization": f"Bearer {seed['root_token']}"}
+        zone = client.post("/api/zones", headers=root_h, json={"name": f"OV-Z-{uuid.uuid4().hex[:6]}"})
+        table = client.post(
+            "/api/tables",
+            headers=root_h,
+            json={"name": f"OV-{uuid.uuid4().hex[:4]}", "zone_id": zone.json()["id"]},
+        )
+        pin = client.post(
+            "/api/auth/login-pin",
+            json={"pin_code": "1111", "device_id": f"e2e-ov-w-{uuid.uuid4().hex[:6]}"},
+        )
+        wh = {"Authorization": f"Bearer {pin.json()['access_token']}"}
+        sub = client.post(
+            "/api/orders/submit",
+            headers=wh,
+            json={
+                "table_id": table.json()["id"],
+                "order_type": "dine_in",
+                "items": [{"menu_item_id": seed["food_id"], "quantity": 1, "selected_modifiers": []}],
+            },
+        )
+        assert sub.status_code == 200, sub.text
+        cashier = client.post(
+            "/api/auth/login-pin",
+            json={"pin_code": "2222", "device_id": f"e2e-ov-c-{uuid.uuid4().hex[:6]}"},
+        )
+        ch = {"Authorization": f"Bearer {cashier.json()['access_token']}"}
+        pay = client.post(
+            f"/api/orders/{sub.json()['id']}/checkout",
+            headers=ch,
+            json={"payment_method": "cash", "amount_tendered": 1000},
+        )
+        assert pay.status_code == 200, pay.text
+
+    deadline = time.time() + 8
+    while time.time() < deadline and len(calls) <= before:
+        page.wait_for_timeout(200)
+    assert len(calls) > before, "overview did not refresh after payment (WS order_completed)"
+    context.close()
+
+
+# —— Default "today" in every screen must be the Myanmar ledger day, not the device's ——
+
+
+@pytest.mark.parametrize("device_tz", ["UTC", "Asia/Yangon", "America/New_York"])
+def test_ui_default_dates_follow_myanmar_day_not_device_clock(e2e_server, browser_module, device_tz):
+    """00:30 Myanmar on 2026-12-02 is still 2026-12-01 in UTC (and in New York).
+
+    Order History, Dashboard history/reports/staff defaults must say 2026-12-02 — the day
+    the voucher ledger is on — so today's checkouts are never shown under yesterday.
+    """
+    base = e2e_server["base"]
+    with httpx.Client(base_url=base, timeout=15.0) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "root", "password": "root123", "device_id": f"e2e-tz-{uuid.uuid4().hex[:6]}"},
+        )
+        assert login.status_code == 200, login.text
+        data = login.json()
+    context = browser_module.new_context(
+        viewport={"width": 1440, "height": 900}, timezone_id=device_tz
+    )
+    context.add_init_script(
+        "localStorage.setItem('pos_token', %r); localStorage.setItem('pos_user', %r);"
+        % (data["access_token"], __import__("json").dumps(data["user"]))
+    )
+    page = context.new_page()
+    page.clock.set_fixed_time("2026-12-01T18:00:00Z")  # = 2026-12-02 00:30 Myanmar
+
+    page.goto(f"{base}/order-history", wait_until="domcontentloaded")
+    page.wait_for_selector("#history-date", timeout=10000)
+    assert page.locator("#history-date").input_value() == "2026-12-02", device_tz
+
+    page.goto(f"{base}/counter", wait_until="domcontentloaded")
+    page.wait_for_timeout(800)
+    page.locator("#tab-dashboard").click()
+    page.locator('[data-dashboard-tab-btn="reports"]').click()
+    page.wait_for_timeout(500)
+    assert page.locator("#sales-report-date").input_value() == "2026-12-02", device_tz
+    assert page.locator("#filter-end-date").input_value() == "2026-12-02", device_tz
+    assert page.locator("#filter-start-date").input_value() == "2026-11-03", device_tz
+    assert page.evaluate("window.myanmarDay.monthIso()") == "2026-12", device_tz
+    # Calendar arithmetic is timezone independent (no off-by-one from toISOString()).
+    assert page.evaluate("window.myanmarDay.addDaysIso('2026-12-02', -6)") == "2026-11-26"
+    context.close()

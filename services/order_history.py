@@ -22,9 +22,10 @@ def parse_history_date(raw: str) -> date:
 
 
 def day_bounds(day: date) -> tuple[datetime, datetime]:
-    start = datetime(day.year, day.month, day.day)
-    end = start + timedelta(days=1)
-    return start, end
+    """UTC-naive [start, end) for one Myanmar calendar day (ledger aligned)."""
+    from services.myanmar_time import myanmar_day_bounds_utc
+
+    return myanmar_day_bounds_utc(day)
 
 
 def _item_status(oi: OrderItem) -> str:
@@ -144,6 +145,43 @@ def cancelled_by_display_name(oi: OrderItem) -> str | None:
     return None
 
 
+def build_daily_voucher_rows(orders: Iterable[Order]) -> list[dict]:
+    """Group paid orders into voucher rows (shared voucher_no on table settle)."""
+    groups: dict[str, list[Order]] = {}
+    for order in orders:
+        status = str(getattr(order, "status", "") or "").strip().lower()
+        if status not in _PAID_STATUSES:
+            continue
+        key = (getattr(order, "voucher_no", None) or "").strip() or f"#{int(order.id)}"
+        groups.setdefault(key, []).append(order)
+
+    rows: list[dict] = []
+    for voucher_no, members in groups.items():
+        members_sorted = sorted(members, key=lambda o: int(getattr(o, "id", 0) or 0))
+        first = members_sorted[0]
+        total = round(
+            sum(float(getattr(o, "total_amount", 0.0) or 0.0) for o in members_sorted),
+            2,
+        )
+        rows.append(
+            {
+                "voucher_no": voucher_no,
+                "voucher_date": getattr(first, "voucher_date", None),
+                "order_ids": [int(o.id) for o in members_sorted],
+                "order_count": len(members_sorted),
+                "total_amount": total,
+                "payment_method": getattr(first, "payment_method", None),
+                "cashier_name": cashier_display_name(first),
+                "created_at": getattr(first, "created_at", None),
+                "order_type": getattr(first, "order_type", None),
+                "table_id": getattr(first, "table_id", None),
+                "customer_name": getattr(first, "customer_name", None),
+            }
+        )
+    rows.sort(key=lambda r: (r.get("voucher_no") or "", r["order_ids"][0] if r["order_ids"] else 0))
+    return rows
+
+
 def query_daily_orders(
     db: Session,
     day: date,
@@ -168,6 +206,17 @@ def query_daily_orders(
     else:
         status_filter = Order.status.in_(_PAID_STATUSES)
 
+    voucher_day = day.strftime("%Y%m%d")
+    # Paid bills key off voucher_date (checkout Myanmar day). Legacy rows without
+    # a voucher fall back to created_at inside the Myanmar UTC window.
+    day_filter = or_(
+        Order.voucher_date == voucher_day,
+        and_(
+            Order.voucher_date.is_(None),
+            Order.created_at >= start,
+            Order.created_at < end,
+        ),
+    )
     q = (
         db.query(Order)
         .options(
@@ -177,8 +226,7 @@ def query_daily_orders(
         )
         .filter(
             status_filter,
-            Order.created_at >= start,
-            Order.created_at < end,
+            day_filter,
         )
     )
     # Discount filters only apply to paid/completed bills.

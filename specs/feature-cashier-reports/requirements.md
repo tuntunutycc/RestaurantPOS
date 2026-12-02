@@ -32,7 +32,7 @@ A cashier **must** see only **their own** total daily sales (revenue from orders
 |------|----------|
 | API | `GET /api/reports/summary/today` |
 | Scoping | When `current_user.role == cashier`, filter `Order.checked_out_by_id == current_user.id` |
-| Response | `total_sales`, `total_orders`, `average_order_value` for today (UTC day window) |
+| Response | `total_sales`, `total_orders`, `average_order_value` for Myanmar today (`Order.voucher_date`) |
 | UI | Counter → Dashboard → Overview KPI: label **"My Checkout Sales (Today)"** for cashier |
 | Must not | Include other cashiers' totals or store-wide totals |
 

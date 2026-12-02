@@ -359,7 +359,7 @@ def test_escpos_raster_payload_non_empty():
     image = Image.new("1", (384, 32), 255)
     payload = build_escpos_raster_payload(image)
     assert payload.startswith(b"\x1b\x40\x1d\x76\x30\x00")
-    assert payload.endswith(b"\n\n\x1d\x56\x00")
+    assert payload.endswith(b"\x1b\x64\x06\x1d\x56\x00")
     assert len(payload) > 100
 
 
@@ -372,7 +372,7 @@ def test_escpos_raster_payload_splits_tall_images_into_bands():
     marker = b"\x1d\x76\x30\x00"
     assert payload.count(marker) == 3
     assert payload.startswith(b"\x1b\x40")
-    assert payload.endswith(b"\n\n\x1d\x56\x00")
+    assert payload.endswith(b"\x1b\x64\x06\x1d\x56\x00")
 
 
 def test_cashier_receipt_image_stays_compact_like_kitchen():
@@ -408,11 +408,14 @@ def test_cashier_receipt_image_stays_compact_like_kitchen():
     image = render_ticket_image(text, paper_width_px=576)
     payload = build_escpos_raster_payload(image)
     assert "1x မုန့်ဟင်းခါး  4000.00" in text
-    assert "1x Tea (ပါဆယ်)  1500.00" in text
+    assert "1x Tea (ပါဆယ်)  1500.00" in text or "#2 1x Tea (ပါဆယ်)  1500.00" in text
+
     assert image.size[0] == 576
-    # Two-line amounts used to push similar receipts well over this; keep headroom.
-    assert image.size[1] < 720
+    # Compact denseness + a few blank lines above the cut marker; still far
+    # below the old oversized two-line-amount receipts.
+    assert image.size[1] < 800
     assert payload.count(b"\x1d\x76\x30\x00") >= 1
+    assert payload.endswith(b"\x1b\x64\x06\x1d\x56\x00")
     assert image.histogram()[0] > 0
 
 

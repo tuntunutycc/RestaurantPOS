@@ -14,15 +14,37 @@ def _restore_file_backend(db_session):
         db_session.commit()
 
 
-def test_printer_test_print_role_gate(client, db_session, auth_headers):
+def test_printer_test_print_role_gate(client, db_session, auth_headers, tmp_path, monkeypatch):
+    seed_kitchen_printer_settings(db_session)
     seed_default_printers(db_session, force=True)
-    row = db_session.query(Printer).filter(Printer.role == "cashier").first()
-    assert row is not None
+    _restore_file_backend(db_session)
+    monkeypatch.setenv("KITCHEN_PRINT_OUTPUT_DIR", str(tmp_path))
+
+    cashier_printer = db_session.query(Printer).filter(Printer.role == "cashier").first()
+    kitchen = db_session.query(Printer).filter(Printer.role == "kitchen").first()
+    assert cashier_printer is not None and kitchen is not None
+
+    # Cashier may test-print an active cashier printer (Counter billing).
+    allowed = client.post(
+        f"/api/printers/{cashier_printer.id}/test-print",
+        headers=auth_headers("cashier"),
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["ok"] is True
+
+    # Cashier must not test kitchen/bar printers.
     denied = client.post(
-        f"/api/printers/{row.id}/test-print",
+        f"/api/printers/{kitchen.id}/test-print",
         headers=auth_headers("cashier"),
     )
     assert denied.status_code == 403
+
+    # Waiter still has no access.
+    waiter_denied = client.post(
+        f"/api/printers/{cashier_printer.id}/test-print",
+        headers=auth_headers("waiter"),
+    )
+    assert waiter_denied.status_code == 403
 
 
 def test_printer_test_print_not_found(client, auth_headers):

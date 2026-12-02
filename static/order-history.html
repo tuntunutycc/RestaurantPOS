@@ -26,10 +26,24 @@
     <div id="pos-nav"></div>
     <div class="flex flex-wrap items-end justify-between gap-3 mb-6">
       <div>
-        <h1 class="text-2xl font-bold text-slate-800">Daily Order History</h1>
+        <div class="flex flex-wrap items-center gap-2 mb-1">
+          <button type="button" id="btn-history-home"
+            class="px-3 py-1.5 text-sm font-medium rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+            ← Home
+          </button>
+          <h1 class="text-2xl font-bold text-slate-800">Daily Order History</h1>
+        </div>
         <p class="text-sm text-slate-500">Daily vouchers — Admin &amp; Cashier. Cancelled list (full void + partial line cancels) is admin/root only.</p>
       </div>
       <div class="flex flex-wrap items-end gap-2">
+        <div>
+          <label for="history-view-mode" class="block text-xs font-medium text-slate-600 mb-1">View</label>
+          <select id="history-view-mode"
+            class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+            <option value="orders">Orders</option>
+            <option value="vouchers">Vouchers</option>
+          </select>
+        </div>
         <div>
           <label for="history-date" class="block text-xs font-medium text-slate-600 mb-1">Date</label>
           <input type="date" id="history-date"
@@ -73,10 +87,10 @@
 
     <div class="bg-white rounded-lg shadow border border-slate-200 overflow-hidden mb-4">
       <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap gap-4 text-sm text-slate-600">
-        <span>Orders: <strong id="history-order-count" class="text-slate-800">0</strong></span>
+        <span id="history-count-label">Orders: <strong id="history-order-count" class="text-slate-800">0</strong></span>
         <span>Grand total: <strong id="history-grand-total" class="text-slate-800">0</strong></span>
       </div>
-      <div class="overflow-x-auto">
+      <div class="overflow-x-auto" id="history-orders-wrap">
         <table id="history-orders-table" class="w-full text-sm text-slate-700">
           <thead class="bg-slate-50 border-b border-slate-200">
             <tr>
@@ -95,6 +109,23 @@
           </tbody>
         </table>
       </div>
+      <div class="overflow-x-auto hidden" id="history-vouchers-wrap">
+        <table id="history-vouchers-table" class="w-full text-sm text-slate-700">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="text-left px-4 py-2 font-semibold">Voucher</th>
+              <th class="text-left px-4 py-2 font-semibold">Order #s</th>
+              <th class="text-left px-4 py-2 font-semibold">Time</th>
+              <th class="text-left px-4 py-2 font-semibold">Cashier</th>
+              <th class="text-left px-4 py-2 font-semibold">Payment</th>
+              <th class="text-right px-4 py-2 font-semibold">Total</th>
+            </tr>
+          </thead>
+          <tbody id="history-vouchers-body">
+            <tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">Select a date and click Load.</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -109,6 +140,8 @@
     </div>
   </div>
 
+  <script src="/myanmar-day.js"></script>
+  <script src="/live-refresh.js"></script>
   <script src="/currency.js"></script>
   <script src="/i18n.js"></script>
   <script src="/toast.js"></script>

@@ -29,6 +29,12 @@ let activeDashboardTab = 'overview';
 // writes to these on page load, and a `let` further down is not usable yet at that point.
 let overviewSummaryCache = null;
 let overviewPaymentCache = null;
+// Myanmar ledger day (UTC+06:30, no DST) — must match server `voucher_date_for()`.
+// Declared up here (not next to loadDashboardSummary) because the dashboard loads on page start.
+const MYANMAR_UTC_OFFSET_MS = (6 * 60 + 30) * 60 * 1000;
+let overviewLoadedDayKey = null;
+let overviewRefreshTimer = null;
+let overviewRefreshInFlight = false;
 let usersState = [];
 let selectedUserId = null;
 let rootAdminsState = [];
@@ -180,6 +186,7 @@ window.addEventListener('DOMContentLoaded', () => {
   bindDashboardSubTabs();
   initCashierNameInput();
   initCashierPrinterSelect();
+  initCashierBillingTestPrint();
 });
 
 const CASHIER_PRINTER_STORAGE_KEY = 'selectedCashierPrinterId';
@@ -291,6 +298,65 @@ function getSelectedCashierPrinterId() {
   const stored = localStorage.getItem(CASHIER_PRINTER_STORAGE_KEY);
   if (stored && /^\d+$/.test(stored)) return Number(stored);
   return null;
+}
+
+async function runCashierBillingTestPrint() {
+  const printerId = getSelectedCashierPrinterId();
+  if (!printerId) {
+    await dialogAlert(
+      t('select_cashier_printer_first', 'Select a cashier printer first.'),
+      'warning',
+      t('test_print', 'Test Print')
+    );
+    return;
+  }
+  const btn = document.getElementById('btn-cashier-test-print');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t('printing', 'Printing…');
+  }
+  try {
+    const res = await fetch(`${API_BASE}/api/printers/${printerId}/test-print`, {
+      method: 'POST',
+      headers: { ...window.auth.getAuthHeaders() },
+    });
+    if (window.auth && window.auth.checkUnauthorized(res)) return;
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = body.detail;
+      const msg =
+        (detail && typeof detail === 'object' && (detail.message || detail.hint)) ||
+        (typeof detail === 'string' ? detail : null) ||
+        t('test_print_failed', 'Test print failed');
+      await dialogAlert(msg, 'error', t('test_print', 'Test Print'));
+      return;
+    }
+    const target = body.target ? ` → ${body.target}` : '';
+    await dialogAlert(
+      `${body.message || t('test_print_ok', 'Test print sent.')}${target}`,
+      'success',
+      t('test_print', 'Test Print')
+    );
+  } catch (e) {
+    await dialogAlert(
+      e?.message || t('test_print_failed', 'Test print failed'),
+      'error',
+      t('test_print', 'Test Print')
+    );
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = t('test_print', 'Test Print');
+    }
+  }
+}
+
+function initCashierBillingTestPrint() {
+  const btn = document.getElementById('btn-cashier-test-print');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    void runCashierBillingTestPrint();
+  });
 }
 
 // Fallback delegated tab handler (handles dynamic/edge cases where direct listeners fail).
@@ -533,11 +599,10 @@ function setSalesHistoryDefaultDates() {
   const startInput = document.getElementById('filter-start-date');
   const endInput = document.getElementById('filter-end-date');
   if (!startInput || !endInput) return;
-  const today = new Date();
-  const start = new Date(today);
-  start.setDate(today.getDate() - 29);
-  endInput.value = formatDateInputValue(today);
-  startInput.value = formatDateInputValue(start);
+  // Myanmar ledger day, not the device clock (see myanmar-day.js).
+  const today = window.myanmarDay.todayIso();
+  endInput.value = today;
+  startInput.value = window.myanmarDay.addDaysIso(today, -29);
 }
 
 function formatMonthInputValue(d) {
@@ -545,11 +610,10 @@ function formatMonthInputValue(d) {
 }
 
 function setSalesReportDefaultDates() {
-  const today = new Date();
   const dayInput = document.getElementById('sales-report-date');
   const monthInput = document.getElementById('sales-report-month');
-  if (dayInput && !dayInput.value) dayInput.value = formatDateInputValue(today);
-  if (monthInput && !monthInput.value) monthInput.value = formatMonthInputValue(today);
+  if (dayInput && !dayInput.value) dayInput.value = window.myanmarDay.todayIso();
+  if (monthInput && !monthInput.value) monthInput.value = window.myanmarDay.monthIso();
 }
 
 function syncSalesReportPeriodInputs() {
@@ -646,27 +710,58 @@ function bindSalesReportControls() {
   }
   syncSalesReportPeriodInputs();
   const itemDate = document.getElementById('item-sales-date');
+  const itemMonth = document.getElementById('item-sales-month');
   if (itemDate && !itemDate.value) {
     const dayInput = document.getElementById('sales-report-date');
-    itemDate.value = dayInput?.value || new Date().toISOString().slice(0, 10);
+    itemDate.value = dayInput?.value || window.myanmarDay.todayIso();
   }
+  if (itemMonth && !itemMonth.value) {
+    const monthInput = document.getElementById('sales-report-month');
+    itemMonth.value = monthInput?.value || window.myanmarDay.monthIso();
+  }
+  const itemPeriod = document.getElementById('item-sales-period');
+  if (itemPeriod && itemPeriod.dataset.bound !== '1') {
+    itemPeriod.dataset.bound = '1';
+    itemPeriod.addEventListener('change', syncItemSalesPeriodInputs);
+  }
+  syncItemSalesPeriodInputs();
   document.getElementById('btn-load-item-sales')?.addEventListener('click', () => {
     loadItemSalesReport().catch((err) => console.error(err));
   });
 }
 
+function syncItemSalesPeriodInputs() {
+  const periodEl = document.getElementById('item-sales-period');
+  const dayWrap = document.getElementById('item-sales-day-wrap');
+  const monthWrap = document.getElementById('item-sales-month-wrap');
+  const isMonthly = (periodEl?.value || 'daily') === 'monthly';
+  if (dayWrap) dayWrap.classList.toggle('hidden', isMonthly);
+  if (monthWrap) monthWrap.classList.toggle('hidden', !isMonthly);
+}
+
 async function loadItemSalesReport() {
+  const periodEl = document.getElementById('item-sales-period');
   const dateEl = document.getElementById('item-sales-date');
+  const monthEl = document.getElementById('item-sales-month');
   const body = document.getElementById('item-sales-body');
   const trendWrap = document.getElementById('item-sales-trend');
-  const date = (dateEl?.value || '').trim();
+  const period = (periodEl?.value || 'daily') === 'monthly' ? 'monthly' : 'daily';
+  const date =
+    period === 'monthly'
+      ? (monthEl?.value || '').trim()
+      : (dateEl?.value || '').trim();
   if (!date) {
-    if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">Pick a date first.</td></tr>';
+    if (body) {
+      body.innerHTML = `<tr><td colspan="3" class="py-4 text-slate-500">Pick a ${
+        period === 'monthly' ? 'month' : 'date'
+      } first.</td></tr>`;
+    }
     return;
   }
   if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">Loading…</td></tr>';
   if (trendWrap) trendWrap.classList.add('hidden');
-  const res = await fetch(`${API_BASE}/api/reports/item-sales?date=${encodeURIComponent(date)}`, {
+  const params = new URLSearchParams({ period, date });
+  const res = await fetch(`${API_BASE}/api/reports/item-sales?${params.toString()}`, {
     headers: { ...window.auth.getAuthHeaders() },
   });
   if (window.auth && window.auth.checkUnauthorized(res)) return;
@@ -678,7 +773,11 @@ async function loadItemSalesReport() {
   }
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) {
-    if (body) body.innerHTML = '<tr><td colspan="3" class="py-4 text-slate-500">No paid item sales for this day.</td></tr>';
+    if (body) {
+      body.innerHTML = `<tr><td colspan="3" class="py-4 text-slate-500">No paid item sales for this ${
+        period === 'monthly' ? 'month' : 'day'
+      }.</td></tr>`;
+    }
     return;
   }
   body.innerHTML = items
@@ -691,26 +790,34 @@ async function loadItemSalesReport() {
       </tr>`
     )
     .join('');
+  // Trend drill-down anchors on the last day of the selected period.
+  const trendAnchor =
+    period === 'monthly' ? `${date}-01` : date;
   body.querySelectorAll('[data-item-sales-id]').forEach((row) => {
     row.addEventListener('click', () => {
       const id = Number(row.getAttribute('data-item-sales-id'));
       const name = row.getAttribute('data-item-sales-name') || '';
       if (!id) return;
-      loadItemSalesTrend(id, name, date).catch((err) => console.error(err));
+      const anchor =
+        period === 'monthly'
+          ? (() => {
+              const [y, m] = date.split('-').map(Number);
+              const last = new Date(y, m, 0).getDate();
+              return `${date}-${String(last).padStart(2, '0')}`;
+            })()
+          : trendAnchor;
+      loadItemSalesTrend(id, name, anchor).catch((err) => console.error(err));
     });
   });
 }
-
 async function loadItemSalesTrend(menuItemId, itemName, anchorDate) {
   const trendWrap = document.getElementById('item-sales-trend');
   const title = document.getElementById('item-sales-trend-title');
   const body = document.getElementById('item-sales-trend-body');
   if (!trendWrap || !body) return;
-  const end = new Date(`${anchorDate}T00:00:00`);
-  const start = new Date(end);
-  start.setDate(start.getDate() - 6);
-  const fromDate = start.toISOString().slice(0, 10);
-  const toDate = end.toISOString().slice(0, 10);
+  // Pure calendar-date math: local-midnight + toISOString() shifted the range by a day.
+  const toDate = anchorDate;
+  const fromDate = window.myanmarDay.addDaysIso(anchorDate, -6);
   if (title) title.textContent = `Day-by-day: ${itemName} (${fromDate} → ${toDate})`;
   body.innerHTML = '<tr><td colspan="3" class="py-3 text-slate-500">Loading…</td></tr>';
   trendWrap.classList.remove('hidden');
@@ -856,7 +963,7 @@ async function loadDailySalesChart(startDate, endDate) {
 async function loadMonthlySalesChart(year) {
   const canvas = document.getElementById('monthlySalesChart');
   if (!canvas || typeof Chart === 'undefined') return;
-  const queryYear = Number(year) || new Date().getFullYear();
+  const queryYear = Number(year) || window.myanmarDay.year();
   const res = await fetch(`${API_BASE}/api/reports/monthly-sales?year=${encodeURIComponent(queryYear)}`, {
     headers: { ...window.auth.getAuthHeaders() },
   });
@@ -1013,7 +1120,7 @@ function bindSalesHistoryFilters() {
     const end = endInput.value || '';
     try {
       await loadDailySalesChart(start, end);
-      const year = end ? Number(String(end).slice(0, 4)) : new Date().getFullYear();
+      const year = end ? Number(String(end).slice(0, 4)) : window.myanmarDay.year();
       await loadMonthlySalesChart(year);
     } catch (err) {
       console.error('Sales history charts failed:', err);
@@ -1042,9 +1149,7 @@ function setStaffFilterDateRange(startDate, endDate) {
 }
 
 function setStaffFilterDefaultDate() {
-  const today = formatDateInputValue(new Date());
-  const monthStart = formatDateInputValue(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  setStaffFilterDateRange(monthStart, today);
+  setStaffFilterDateRange(window.myanmarDay.monthStartIso(), window.myanmarDay.todayIso());
 }
 
 function updateStaffReportPeriodLabel(startDate, endDate) {
@@ -1216,7 +1321,7 @@ function bindStaffBreakdownFilters() {
   const todayBtn = document.getElementById('btn-staff-preset-today');
   if (todayBtn) {
     todayBtn.addEventListener('click', async () => {
-      const today = formatDateInputValue(new Date());
+      const today = window.myanmarDay.todayIso();
       setStaffFilterDateRange(today, today);
       await load();
     });
@@ -1225,17 +1330,14 @@ function bindStaffBreakdownFilters() {
   const monthBtn = document.getElementById('btn-staff-preset-month');
   if (monthBtn) {
     monthBtn.addEventListener('click', async () => {
-      const now = new Date();
-      const monthStart = formatDateInputValue(new Date(now.getFullYear(), now.getMonth(), 1));
-      const today = formatDateInputValue(now);
-      setStaffFilterDateRange(monthStart, today);
+      setStaffFilterDateRange(window.myanmarDay.monthStartIso(), window.myanmarDay.todayIso());
       await load();
     });
   }
 }
 
 function setIncentivesDefaultDates() {
-  const today = formatDateInputValue(new Date());
+  const today = window.myanmarDay.todayIso();
   const start = document.getElementById('incentives-start-date');
   const end = document.getElementById('incentives-end-date');
   if (end) end.value = today;
@@ -1782,14 +1884,62 @@ async function dialogConfirm(message, _title = 'Confirm') {
   });
 }
 
-async function loadDashboardSummary() {
+function myanmarLedgerDayKey(now = new Date()) {
+  return new Date(now.getTime() + MYANMAR_UTC_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function isDashboardPanelVisible() {
+  return !!(panelDashboard && !panelDashboard.classList.contains('hidden'));
+}
+
+// Background refresh (no blank flash). Used on day rollover, tab focus, and after payments.
+async function refreshDashboardOverviewSilently() {
+  if (!isDashboardPanelVisible() || overviewRefreshInFlight) return;
+  overviewRefreshInFlight = true;
+  try {
+    await loadDashboardSummary({ silent: true });
+  } finally {
+    overviewRefreshInFlight = false;
+  }
+}
+
+function scheduleDashboardOverviewRefresh(delayMs = 600) {
+  if (overviewRefreshTimer) clearTimeout(overviewRefreshTimer);
+  overviewRefreshTimer = setTimeout(() => {
+    overviewRefreshTimer = null;
+    refreshDashboardOverviewSilently();
+  }, delayMs);
+}
+
+function bindDashboardOverviewAutoRefresh() {
+  if (window.__posOverviewAutoRefreshBound) return;
+  window.__posOverviewAutoRefreshBound = true;
+  // Past Myanmar midnight → yesterday's totals must not stay on screen.
+  setInterval(() => {
+    if (overviewLoadedDayKey && myanmarLedgerDayKey() !== overviewLoadedDayKey) {
+      refreshDashboardOverviewSilently();
+    }
+  }, 30000);
+  const onBackToForeground = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (isDashboardPanelVisible()) scheduleDashboardOverviewRefresh(150);
+  };
+  document.addEventListener('visibilitychange', onBackToForeground);
+  window.addEventListener('focus', onBackToForeground);
+}
+
+async function loadDashboardSummary(opts = {}) {
+  const silent = !!opts.silent;
   const salesEl = document.getElementById('kpi-total-sales');
   const ordersEl = document.getElementById('kpi-total-orders');
   const avgEl = document.getElementById('kpi-average-order-value');
   if (!salesEl || !ordersEl || !avgEl) return;
 
-  overviewSummaryCache = null;
-  renderOverviewSummaryMetrics();
+  overviewLoadedDayKey = myanmarLedgerDayKey();
+  if (!silent) {
+    overviewSummaryCache = null;
+    renderOverviewSummaryMetrics();
+  }
 
   try {
     const res = await fetch(`${API_BASE}/api/reports/summary/today`, {
@@ -1806,7 +1956,7 @@ async function loadDashboardSummary() {
     if (window.toast) window.toast.error('Failed to load dashboard summary');
   }
 
-  await loadPaymentMethodBreakdown();
+  await loadPaymentMethodBreakdown({ silent });
 
   if (activeDashboardTab === 'overview') {
     const role = getCounterUserRole();
@@ -1821,13 +1971,15 @@ async function loadDashboardSummary() {
   }
 }
 
-async function loadPaymentMethodBreakdown() {
+async function loadPaymentMethodBreakdown(opts = {}) {
   const todayTotalEl = document.getElementById('pm-today-total');
   const todayCashEl = document.getElementById('pm-today-cash');
   if (!todayTotalEl || !todayCashEl) return;
 
-  overviewPaymentCache = null;
-  renderOverviewPaymentMetrics();
+  if (!opts.silent) {
+    overviewPaymentCache = null;
+    renderOverviewPaymentMetrics();
+  }
 
   try {
     const res = await fetch(`${API_BASE}/api/analytics/sales-breakdown`, {
@@ -1972,7 +2124,7 @@ function initPaymentMethodToggle() {
   // Cash tendered: manual override allowed (overpay → Change Due). Do not rewrite KPay / MMQR.
   if (cashEl) {
     cashEl.addEventListener('input', () => {
-      recalculateCheckoutTotals();
+      recalculateCheckoutTotalsFromTenderInput();
       updateCheckoutConfirmEnabled();
     });
   }
@@ -1987,7 +2139,7 @@ function initPaymentMethodToggle() {
       const { mobile } = getSplitPaymentAmounts();
       if (cashEl) cashEl.value = String(roundMoney(Math.max(total - mobile, 0)));
       splitAutofillLock = false;
-      recalculateCheckoutTotals();
+      recalculateCheckoutTotalsFromTenderInput();
       updateCheckoutConfirmEnabled();
     });
   });
@@ -2073,6 +2225,19 @@ function syncTaxValueFieldState() {
   if (isNone) taxValueEl.value = '0';
 }
 
+// True while the cashier is typing in a tender field (Cash / KPay / MMQR / split amounts).
+// Auto-fill must not rewrite the field then — otherwise Backspace-to-empty snaps back to Grand Total.
+let checkoutTenderTyping = false;
+
+function recalculateCheckoutTotalsFromTenderInput() {
+  checkoutTenderTyping = true;
+  try {
+    return recalculateCheckoutTotals();
+  } finally {
+    checkoutTenderTyping = false;
+  }
+}
+
 function recalculateCheckoutTotals() {
   const money = computeCheckoutPriceBreakdown(selectedOrderVisibleItems);
   const payable = Number.isFinite(selectedOrderSubtotal)
@@ -2103,10 +2268,11 @@ function recalculateCheckoutTotals() {
   if (selectedOrderId != null) {
     if (method === 'kpay' || method === 'mmqr') {
       const tenderEl = document.getElementById('amount-tendered');
-      if (tenderEl) tenderEl.value = String(finalTotal);
+      // Typing in the tender box must stay editable; Confirm still requires exact bill.
+      if (tenderEl && !checkoutTenderTyping) tenderEl.value = String(finalTotal);
     } else if (method === 'cash') {
       const tenderEl = document.getElementById('amount-tendered');
-      if (tenderEl) {
+      if (tenderEl && !checkoutTenderTyping) {
         const cur = parseFloat(tenderEl.value || '');
         const matchedPrev =
           previousTotal != null &&
@@ -2138,7 +2304,7 @@ function recalculateCheckoutTotals() {
         }
         mobile = roundMoney(kpay + mmqr);
       }
-      if (cashEl) {
+      if (cashEl && !checkoutTenderTyping) {
         const curCash = parseFloat(cashEl.value || '');
         const expectedPrev =
           previousTotal != null ? roundMoney(Math.max(previousTotal - mobile, 0)) : null;
@@ -2743,7 +2909,7 @@ const discountValueEl = document.getElementById('checkout-discount-value');
 initPaymentMethodToggle();
 
 if (amountInputEl) {
-  amountInputEl.addEventListener('input', recalculateCheckoutTotals);
+  amountInputEl.addEventListener('input', recalculateCheckoutTotalsFromTenderInput);
 }
 
 if (discountTypeEl && discountValueEl) {
@@ -2965,13 +3131,18 @@ function renderUsers(users) {
     staffRoles.has(String(u?.role || '').toLowerCase())
   );
   if (!visibleUsers.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="py-3 text-slate-500">No users</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="py-3 text-slate-500">No users</td></tr>';
     return;
   }
   tbody.innerHTML = visibleUsers
     .map((u) => {
       const isActive = u.is_active !== false;
       const pin = u.pin_code || (isActive ? '' : '—');
+      const role = String(u.role || '').toLowerCase();
+      const cancelLabel =
+        role === 'cashier'
+          ? (u.can_cancel_orders === false ? 'No' : 'Yes')
+          : '—';
       const rowClass = isActive
         ? 'border-b border-slate-100'
         : 'border-b border-slate-100 opacity-50 bg-slate-50 text-slate-500';
@@ -2986,6 +3157,7 @@ function renderUsers(users) {
           <td class="py-2">${escapeHtml(u.username)}</td>
           <td class="py-2">${escapeHtml(u.role)}${archivedBadge}</td>
           <td class="py-2 font-medium">${escapeHtml(pin)}</td>
+          <td class="py-2">${escapeHtml(cancelLabel)}</td>
           <td class="py-2 text-right">${editBtn}</td>
         </tr>
       `;
@@ -3002,6 +3174,8 @@ function renderUsers(users) {
       document.getElementById('user-username').value = user.username || '';
       document.getElementById('user-role').value = user.role || 'waiter';
       document.getElementById('user-pin').value = user.pin_code || '';
+      const cancelEl = document.getElementById('user-can-cancel');
+      if (cancelEl) cancelEl.checked = user.can_cancel_orders !== false;
       document.getElementById('user-form-title').textContent = 'Edit Staff';
       document.getElementById('btn-delete-user').classList.remove('hidden');
       syncStaffRoleFields();
@@ -3025,11 +3199,14 @@ function resetUserForm() {
   if (usernameEl) usernameEl.value = '';
   if (roleEl) roleEl.value = 'waiter';
   if (pinEl) pinEl.value = '';
+  const cancelEl = document.getElementById('user-can-cancel');
+  if (cancelEl) cancelEl.checked = true;
   if (pinWarningEl) pinWarningEl.classList.add('hidden');
   if (pinEl) {
     pinEl.classList.remove('border-rose-500', 'focus:ring-rose-500', 'focus:border-rose-500');
     pinEl.classList.add('border-slate-300', 'focus:ring-blue-500', 'focus:border-blue-500');
   }
+  syncStaffRoleFields();
 }
 
 function validateUserPinInput(raw) {
@@ -3299,11 +3476,13 @@ function syncStaffRoleFields() {
   const roleEl = document.getElementById('user-role');
   const pinWrap = document.getElementById('user-pin-wrap');
   const pinEl = document.getElementById('user-pin');
+  const cancelWrap = document.getElementById('user-can-cancel-wrap');
   if (!roleEl) return;
   const PIN_ROLES = ['account', 'cashier', 'waiter'];
   const isPinRole = PIN_ROLES.includes(roleEl.value);
   if (pinWrap) pinWrap.classList.toggle('hidden', !isPinRole);
   if (pinEl) pinEl.required = isPinRole;
+  if (cancelWrap) cancelWrap.classList.toggle('hidden', roleEl.value !== 'cashier');
 }
 
 async function loadUsers() {
@@ -3315,7 +3494,7 @@ async function loadUsers() {
     const tbody = document.getElementById('users-table-body');
     const message = e?.message || 'Error loading users.';
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="4" class="py-3 text-red-600">${escapeHtml(message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="py-3 text-red-600">${escapeHtml(message)}</td></tr>`;
     }
   }
 }
@@ -3361,7 +3540,13 @@ if (userForm) {
       ? `${API_BASE}/api/admin/users/${encodeURIComponent(userId)}`
       : `${API_BASE}/api/admin/users`;
 
-    const payload = { username, role, pin_code: pin };
+    const cancelEl = document.getElementById('user-can-cancel');
+    const payload = {
+      username,
+      role,
+      pin_code: pin,
+      can_cancel_orders: role === 'cashier' ? !!(cancelEl && cancelEl.checked) : false,
+    };
 
     try {
       await apiJsonRequest(url, {
@@ -4571,11 +4756,21 @@ function renderMenuItems(items) {
                 aria-label="${available ? 'Mark sold out' : 'Mark in stock'}" />
             </label>`;
       const nameText = String(m.name || '');
+      // Cashier: In Stock / Sold Out sits beside the name (mis-tap risk when far right).
+      const nameCellInner = isAdminPanel
+        ? `<div class="truncate">${escapeHtml(nameText)}${promotedBadge}</div>`
+        : `<div class="flex items-center gap-2 min-w-0">
+            <div class="truncate min-w-0 flex-1">${escapeHtml(nameText)}</div>
+            <div class="shrink-0">${cashierToggle}</div>
+          </div>`;
+      const actionsInner = isAdminPanel
+        ? `<div class="flex flex-wrap gap-1 justify-end">${adminActions}</div>`
+        : '<span class="text-slate-400 text-xs">—</span>';
       return `
         <tr class="border-b border-slate-100 align-middle" data-menu-category-id="${m.category_id}">
-          <td class="py-2 pr-3 text-right whitespace-nowrap">${serialCell}</td>
+          <td class="menu-col-serial py-2 pr-3 text-right whitespace-nowrap">${serialCell}</td>
           <td class="menu-col-name py-2 pr-3 font-medium" title="${escapeAttr(nameText)}">
-            <div class="truncate">${escapeHtml(nameText)}${isAdminPanel ? promotedBadge : ''}</div>
+            ${nameCellInner}
           </td>
           <td class="py-2 pr-3 whitespace-nowrap">${escapeHtml(menuItemCategoryName(m.category_id))}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap">${formatMoney(Number(m.price || 0))}</td>
@@ -4585,7 +4780,7 @@ function renderMenuItems(items) {
           <td class="py-2 pr-3 text-right whitespace-nowrap font-semibold">${formatMoney(menuItemPriceWithTax(m))}</td>
           <td class="py-2 pr-3">${badge}</td>
           <td class="py-2 pr-3 text-right whitespace-nowrap">${stockCell}</td>
-          <td class="menu-col-actions py-2 pl-3 text-right"><div class="flex flex-wrap gap-1 justify-end">${isAdminPanel ? adminActions : cashierToggle}</div></td>
+          <td class="menu-col-actions py-2 pl-3 text-right">${actionsInner}</td>
         </tr>
       `;
     })
@@ -5686,6 +5881,14 @@ function connectCounterWebSocket() {
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
+      // A paid / completed bill changes today's overview totals.
+      if (
+        msg.event === 'order_completed' ||
+        (msg.event === 'order_updated' &&
+          ['paid', 'completed'].includes(String(msg.data?.status || '').toLowerCase()))
+      ) {
+        scheduleDashboardOverviewRefresh();
+      }
       if (msg.event === 'new_order_batch' && msg.data) {
         loadUnpaidOrders();
         const data = msg.data;
@@ -5772,6 +5975,7 @@ if (
   ['cashier', 'admin', 'root'].includes(String(window.auth.getUser?.()?.role || '').toLowerCase())
 ) {
   bindCounterNetworkStatus();
+  bindDashboardOverviewAutoRefresh();
   loadUnpaidOrders();
   loadMenuData();
   connectCounterWebSocket();

@@ -158,7 +158,9 @@ def test_a_paid_order_and_the_reports_do_not_change_when_the_price_changes(
     paid = _checkout(client, auth_headers("cashier"), order_id, payment_method="cash", amount_tendered=7000.0)
     assert paid.status_code == 200, paid.text
     day = datetime(2035, 5, 6, 10, 0, 0)
-    db_session.query(Order).filter(Order.id == order_id).update({Order.created_at: day})
+    db_session.query(Order).filter(Order.id == order_id).update(
+        {Order.created_at: day, Order.voucher_date: "20350506"}
+    )
     db_session.commit()
 
     def snapshot():

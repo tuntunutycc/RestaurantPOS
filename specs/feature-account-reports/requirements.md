@@ -110,6 +110,16 @@ Constant: `ACCOUNT_MAX_REPORT_DAYS = 90` in `rbac.py`.
 | Error display | `#account-range-error` for client validation; toast/dialog for API **400** detail |
 | Constant | `ACCOUNT_MAX_DAYS = 90` in `account.js` (must match backend) |
 
+### FR-A5b: Live refresh
+| Item | Contract |
+|------|----------|
+| Triggers | Same as Order History FR-H-LIVE: money-affecting WS events, tab visible/focus, WS reconnect, Myanmar midnight |
+| Overview | `summary/today` KPIs + "by cashier (today)" reload silently |
+| History tab | If visible, charts + range cashier list reload with the **current** inputs (validated client-side; invalid range is not fetched) |
+| Midnight | End date / start / year inputs that still hold the previous *default* (end=yesterday, start=end-29d, year) advance to the new Myanmar day; date picker `min`/`max` recomputed. Custom ranges untouched |
+| Debounce | ~800 ms trailing |
+| API | No change |
+
 ---
 
 ## Reporting matrix (account column summary)

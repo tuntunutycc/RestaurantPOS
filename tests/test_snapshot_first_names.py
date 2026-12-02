@@ -141,8 +141,11 @@ def test_rename_does_not_change_checkout_response_history_and_receipt(client, db
         text = json.dumps(job.payload, ensure_ascii=False)
         assert old in text and new not in text, job.kind
 
-    # Order History: move the order to a fixed day (history lists by created_at).
-    db_session.query(Order).filter(Order.id == order_id).update({Order.created_at: datetime(2026, 10, 4, 12, 0, 0)})
+    # Order History: pin ledger day (voucher_date) + created_at for the day filter.
+    day = datetime(2026, 10, 4, 12, 0, 0)
+    db_session.query(Order).filter(Order.id == order_id).update(
+        {Order.created_at: day, Order.voucher_date: "20261004"}
+    )
     db_session.commit()
     hist = client.get("/api/orders/daily-history?date=2026-10-04", headers=auth_headers("cashier"))
     assert hist.status_code == 200, hist.text

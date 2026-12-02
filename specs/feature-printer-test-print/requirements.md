@@ -6,13 +6,15 @@ Admins verify that a configured printer actually prints (USB Windows queue or LA
 ## Actors
 | Role | Capability |
 |------|------------|
-| Admin / root | `POST /api/printers/{id}/test-print` from Printers table **Print Test** |
-| Cashier / waiter | No access |
+| Admin / root | `POST /api/printers/{id}/test-print` from Printers table **Print Test** (any role) |
+| Cashier | Counter billing **Test Print** for the selected **active cashier** printer only |
+| Waiter | No access |
 
 ## FR-TP1: Endpoint
 - `POST /api/printers/{printer_id}/test-print`
-- Roles: `ADMIN_PANEL_ROLES` only
-- 404 if printer id missing
+- Roles: `CHECKOUT_ROLES` (`root`, `admin`, `cashier`)
+- Cashier: only `role=cashier` + `is_active`; otherwise `403`
+- 404 if printer id missing (admin/root path)
 - On dispatch failure: `502` with actionable `detail`
 - On success: `PrinterTestPrintResponse` (`ok`, `printer_id`, `printer_name`, `role`, `backend`, `target`, `message`)
 
@@ -35,6 +37,7 @@ Short slip (text or image per global render mode):
 
 ## FR-TP4: UI
 - Menu Management → Printers table → each row **Print Test** next to Edit/Delete
+- Counter → Cashier / Billing → **Test Print** next to the printer dropdown (selected cashier printer)
 - Confirm optional; show success/error dialog with `message` / `target`
 - Failures show actionable `detail` (+ hint to `logs/printing/print.log`)
 

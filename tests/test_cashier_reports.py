@@ -58,13 +58,19 @@ def _seed_paid_order(
     )
     db_session.add(item)
     db_session.flush()
+    from services.voucher import voucher_date_for
+
     order = Order(
         table_id=table.id,
         order_type="dine_in",
         status="paid",
         total_amount=total,
+        payment_method="cash",
+        cash_amount=total,
         checked_out_by_id=cashier.id,
         created_at=datetime.utcnow(),
+        voucher_date=voucher_date_for(),
+        voucher_seq=int(uuid.uuid4().hex[:4], 16) % 9000 + 1,
     )
     db_session.add(order)
     db_session.flush()

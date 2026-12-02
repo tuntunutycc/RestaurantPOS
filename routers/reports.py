@@ -1,6 +1,6 @@
 """Reports API: analytics and summaries."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 import calendar
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -48,9 +48,10 @@ from services.report_access import (
     ACCOUNT_ACCESS_DENIED_DETAIL,
     account_oldest_allowed_start,
     assert_report_date_range,
-    dt_range_for_dates,
+    paid_ledger_day_clause,
+    paid_ledger_month_prefix_clause,
+    paid_ledger_year_clause,
 )
-
 router = APIRouter(prefix="/api")
 DELETED_ITEM_LABEL = "[Deleted Item]"
 DELETED_CATEGORY_LABEL = "[Deleted Category]"
@@ -125,7 +126,6 @@ def get_sales_period_report(
     """
     start_day, end_day, date_echo = _parse_sales_period_bounds(period, report_date)
     assert_report_date_range(current_user, start_day, end_day)
-    start_dt, end_dt = dt_range_for_dates(start_day, end_day)
 
     cash_expr = summed(cash_part())
     kpay_expr = summed(kpay_part())
@@ -145,8 +145,7 @@ def get_sales_period_report(
             mmqr_expr,
         )
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_day_clause(start_day, end_day),
             Order.status.in_(_PAID_STATUSES),
         )
         .one()
@@ -183,16 +182,17 @@ def get_today_sales_summary(
     - total_orders
     - average_order_value
     """
-    start_of_day = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = start_of_day + timedelta(days=1)
+    from services.voucher import voucher_date_for
+
+    # Ledger day = Myanmar voucher date at checkout (not UTC created_at).
+    today_voucher = voucher_date_for()
 
     q = db.query(
         func.coalesce(func.sum(Order.total_amount), 0.0),
         func.count(Order.id),
         func.coalesce(func.sum(func.coalesce(Order.tax_amount, 0.0)), 0.0),
     ).filter(
-        Order.created_at >= start_of_day,
-        Order.created_at < end_of_day,
+        Order.voucher_date == today_voucher,
         Order.status.in_(("paid", "completed")),
     )
     if current_user.role == ROLE_CASHIER:
@@ -222,8 +222,9 @@ def get_top_selling_items_today(
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
     """Return today's top 5 selling items by quantity (paid/completed orders only)."""
-    start_of_day = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = start_of_day + timedelta(days=1)
+    from services.voucher import voucher_date_for
+
+    today_voucher = voucher_date_for()
 
     rows = (
         db.query(
@@ -234,8 +235,7 @@ def get_top_selling_items_today(
         .join(Order, Order.id == OrderItem.order_id)
         .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
         .filter(
-            Order.created_at >= start_of_day,
-            Order.created_at < end_of_day,
+            Order.voucher_date == today_voucher,
             Order.status.in_(("paid", "completed")),
             OrderItem.item_status != "cancelled",
         )
@@ -256,17 +256,22 @@ def get_top_selling_items_today(
 
 @router.get("/reports/item-sales", response_model=ItemSalesResponse)
 def get_item_sales_for_day(
-    date: str = Query(..., description="Calendar day YYYY-MM-DD"),
+    period: str = Query("daily", description="daily or monthly"),
+    report_date: str = Query(
+        ...,
+        alias="date",
+        description="YYYY-MM-DD (daily) or YYYY-MM (monthly)",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
-    """All items sold on one day: quantity + revenue (paid orders; cancelled lines out)."""
-    try:
-        day = datetime.strptime(date.strip(), "%Y-%m-%d").date()
-    except ValueError:
-        raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from None
-    assert_report_date_range(current_user, day, day)
-    start, end = dt_range_for_dates(day, day)
+    """All items sold for a day or month: quantity + revenue (paid; cancelled lines out).
+
+    Day/month boundaries use Myanmar voucher ledger dates (``Order.voucher_date``).
+    """
+    start_day, end_day, date_echo = _parse_sales_period_bounds(period, report_date)
+    assert_report_date_range(current_user, start_day, end_day)
+    normalized_period = "monthly" if (period or "").strip().lower() == "monthly" else "daily"
 
     rows = (
         db.query(
@@ -278,8 +283,7 @@ def get_item_sales_for_day(
         .join(Order, Order.id == OrderItem.order_id)
         .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
         .filter(
-            Order.created_at >= start,
-            Order.created_at < end,
+            paid_ledger_day_clause(start_day, end_day),
             Order.status.in_(_PAID_STATUSES),
             OrderItem.item_status != "cancelled",
         )
@@ -288,7 +292,8 @@ def get_item_sales_for_day(
         .all()
     )
     return ItemSalesResponse(
-        date=day.isoformat(),
+        period=normalized_period,
+        date=date_echo,
         items=[
             ItemSalesRow(
                 menu_item_id=int(row.menu_item_id or 0),
@@ -318,7 +323,7 @@ def get_item_sales_trend(
     if end_day < start_day:
         raise HTTPException(status_code=422, detail="to_date must be on or after from_date") from None
     assert_report_date_range(current_user, start_day, end_day)
-    start, end = dt_range_for_dates(start_day, end_day)
+    ledger = paid_ledger_day_clause(start_day, end_day)
 
     name_row = (
         db.query(_historical_item_name_expr().label("menu_item_name"))
@@ -327,12 +332,11 @@ def get_item_sales_trend(
         .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
         .filter(
             OrderItem.menu_item_id == menu_item_id,
-            Order.created_at >= start,
-            Order.created_at < end,
+            ledger,
             Order.status.in_(_PAID_STATUSES),
             OrderItem.item_status != "cancelled",
         )
-        .order_by(Order.created_at.desc())
+        .order_by(Order.voucher_date.desc(), Order.id.desc())
         .first()
     )
     live = db.query(MenuItem).filter(MenuItem.id == menu_item_id).first()
@@ -342,7 +346,7 @@ def get_item_sales_trend(
         else (live.name if live else DELETED_ITEM_LABEL)
     )
 
-    day_expr = func.date(Order.created_at)
+    day_expr = Order.voucher_date
     rows = (
         db.query(
             day_expr.label("sale_day"),
@@ -352,23 +356,27 @@ def get_item_sales_trend(
         .join(Order, Order.id == OrderItem.order_id)
         .filter(
             OrderItem.menu_item_id == menu_item_id,
-            Order.created_at >= start,
-            Order.created_at < end,
+            ledger,
             Order.status.in_(_PAID_STATUSES),
             OrderItem.item_status != "cancelled",
+            Order.voucher_date.isnot(None),
         )
         .group_by(day_expr)
         .order_by(day_expr.asc())
         .all()
     )
-    by_day = {
-        str(row.sale_day): ItemSalesDayPoint(
-            date=str(row.sale_day),
+    by_day = {}
+    for row in rows:
+        raw = str(row.sale_day or "")
+        if len(raw) == 8 and raw.isdigit():
+            key = f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
+        else:
+            key = raw
+        by_day[key] = ItemSalesDayPoint(
+            date=key,
             quantity_sold=int(row.quantity_sold or 0),
             revenue=round(float(row.revenue or 0.0), 2),
         )
-        for row in rows
-    }
     days: list[ItemSalesDayPoint] = []
     cursor = start_day
     while cursor <= end_day:
@@ -393,18 +401,19 @@ def get_hourly_sales_trend_today(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
-    """Return today's hourly sales totals from paid/completed orders."""
-    start_of_day = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = start_of_day + timedelta(days=1)
+    """Return today's hourly sales totals from paid/completed orders (Myanmar ledger day)."""
+    from services.voucher import voucher_date_for
 
+    today_voucher = voucher_date_for()
+
+    # Day membership = voucher_date. Hour buckets still use created_at (no paid_at yet).
     rows = (
         db.query(
             func.extract("hour", Order.created_at).label("hour_of_day"),
             func.coalesce(func.sum(Order.total_amount), 0.0).label("total_sales"),
         )
         .filter(
-            Order.created_at >= start_of_day,
-            Order.created_at < end_of_day,
+            Order.voucher_date == today_voucher,
             Order.status.in_(("paid", "completed")),
         )
         .group_by(func.extract("hour", Order.created_at))
@@ -429,38 +438,45 @@ def get_daily_sales_history(
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
     """
-    Return daily sales totals for a date range.
-    Defaults to last 30 days (inclusive) when query params are not provided.
+    Return daily sales totals for a date range (Myanmar voucher ledger days).
+    Defaults to last 30 Myanmar days (inclusive) when query params are not provided.
     """
-    today = datetime.utcnow().date()
+    from services.myanmar_time import myanmar_calendar_date
+
+    today = myanmar_calendar_date()
     effective_end = end_date or today
     effective_start = start_date or (effective_end - timedelta(days=29))
     assert_report_date_range(current_user, effective_start, effective_end)
 
-    start_dt, end_dt = dt_range_for_dates(effective_start, effective_end)
-
     rows = (
         db.query(
-            func.date(Order.created_at).label("day_date"),
+            Order.voucher_date.label("day_date"),
             func.coalesce(func.sum(Order.total_amount), 0.0).label("total"),
         )
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_day_clause(effective_start, effective_end),
             Order.status.in_(("paid", "completed")),
+            Order.voucher_date.isnot(None),
         )
-        .group_by(func.date(Order.created_at))
-        .order_by(func.date(Order.created_at).asc())
+        .group_by(Order.voucher_date)
+        .order_by(Order.voucher_date.asc())
         .all()
     )
 
-    return [
-        DailySalesPointResponse(
-            date=str(row.day_date),
-            total=float(row.total or 0.0),
+    out: list[DailySalesPointResponse] = []
+    for row in rows:
+        raw = str(row.day_date or "")
+        if len(raw) == 8 and raw.isdigit():
+            day_label = f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
+        else:
+            day_label = raw
+        out.append(
+            DailySalesPointResponse(
+                date=day_label,
+                total=float(row.total or 0.0),
+            )
         )
-        for row in rows
-    ]
+    return out
 
 
 @router.get("/reports/monthly-sales", response_model=list[MonthlySalesPointResponse])
@@ -470,32 +486,31 @@ def get_monthly_sales_history(
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
     """
-    Return monthly sales totals for a given year.
-    Defaults to current UTC year when year is not provided.
+    Return monthly sales totals for a given Myanmar calendar year.
+    Defaults to the current Myanmar year when year is not provided.
     """
-    target_year = year or datetime.utcnow().year
-    start_dt = datetime(target_year, 1, 1)
-    end_dt = datetime(target_year + 1, 1, 1)
+    from services.myanmar_time import myanmar_calendar_date
+
+    target_year = year or myanmar_calendar_date().year
     if current_user.role == ROLE_ACCOUNT:
         oldest = account_oldest_allowed_start()
         if date(target_year, 12, 31) < oldest:
             raise HTTPException(status_code=400, detail=ACCOUNT_ACCESS_DENIED_DETAIL)
-        oldest_dt = datetime.combine(oldest, time.min)
-        if start_dt < oldest_dt:
-            start_dt = oldest_dt
 
+    # voucher_date is YYYYMMDD — month = characters 5-6.
+    month_expr = func.substr(Order.voucher_date, 5, 2)
     rows = (
         db.query(
-            func.extract("month", Order.created_at).label("month_num"),
+            month_expr.label("month_num"),
             func.coalesce(func.sum(Order.total_amount), 0.0).label("total"),
         )
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_year_clause(target_year),
             Order.status.in_(("paid", "completed")),
+            Order.voucher_date.isnot(None),
         )
-        .group_by(func.extract("month", Order.created_at))
-        .order_by(func.extract("month", Order.created_at).asc())
+        .group_by(month_expr)
+        .order_by(month_expr.asc())
         .all()
     )
 
@@ -514,16 +529,12 @@ def get_category_sales_breakdown(
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
     """
-    Return category-level sales totals for the current month (UTC).
+    Return category-level sales totals for the current Myanmar calendar month.
     Includes paid/completed orders only.
     """
-    now = datetime.utcnow()
-    start_dt = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if now.month == 12:
-        end_dt = datetime(now.year + 1, 1, 1)
-    else:
-        end_dt = datetime(now.year, now.month + 1, 1)
+    from services.myanmar_time import myanmar_calendar_date
 
+    mm = myanmar_calendar_date()
     category_name = _historical_category_name_expr()
     rows = (
         db.query(
@@ -534,8 +545,7 @@ def get_category_sales_breakdown(
         .join(MenuItem, MenuItem.id == OrderItem.menu_item_id, isouter=True)
         .join(Category, Category.id == MenuItem.category_id, isouter=True)
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_month_prefix_clause(mm.year, mm.month),
             Order.status.in_(("paid", "completed")),
             OrderItem.item_status != "cancelled",
         )
@@ -616,11 +626,12 @@ def get_sales_by_cashier(
     A cashier is the login account that confirmed the payment
     (Order.checked_out_by_id). See specs/feature-payment-kpay-mmqr.
     """
-    today = datetime.utcnow().date()
+    from services.myanmar_time import myanmar_calendar_date
+
+    today = myanmar_calendar_date()
     effective_end = end_date or today
     effective_start = start_date or effective_end
     assert_report_date_range(current_user, effective_start, effective_end)
-    start_dt, end_dt = dt_range_for_dates(effective_start, effective_end)
 
     q = (
         db.query(
@@ -636,8 +647,7 @@ def get_sales_by_cashier(
         )
         .join(Order, Order.checked_out_by_id == User.id)
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_day_clause(effective_start, effective_end),
             Order.status.in_(("paid", "completed")),
             User.is_deleted.is_(False),
         )
@@ -670,13 +680,14 @@ def get_sales_by_order_staff(
     current_user: User = Depends(require_roles(_ORDER_STAFF_ROLES)),
 ):
     """Per-staff order item sales (uses OrderItem.created_by_id)."""
-    today = datetime.utcnow().date()
+    from services.myanmar_time import myanmar_calendar_date
+
+    today = myanmar_calendar_date()
     effective_end = end_date or today
     effective_start = start_date or effective_end
     if current_user.role == ROLE_ACCOUNT:
         raise HTTPException(status_code=403, detail="Account role cannot view staff order breakdown")
     assert_report_date_range(current_user, effective_start, effective_end)
-    start_dt, end_dt = dt_range_for_dates(effective_start, effective_end)
 
     q = (
         db.query(
@@ -689,8 +700,7 @@ def get_sales_by_order_staff(
         .join(OrderItem, OrderItem.created_by_id == User.id)
         .join(Order, Order.id == OrderItem.order_id)
         .filter(
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_day_clause(effective_start, effective_end),
             Order.status.in_(("paid", "completed")),
             OrderItem.item_status != "cancelled",
             User.is_deleted.is_(False),
@@ -725,11 +735,12 @@ def get_promoted_sales_by_waiter(
     current_user: User = Depends(require_roles(_PROMOTED_REPORT_ROLES)),
 ):
     """Per-staff promoted menu item sales (OrderItem lines for MenuItem.is_promoted)."""
-    today = datetime.utcnow().date()
+    from services.myanmar_time import myanmar_calendar_date
+
+    today = myanmar_calendar_date()
     effective_end = end_date or today
     effective_start = start_date or effective_end
     assert_report_date_range(current_user, effective_start, effective_end)
-    start_dt, end_dt = dt_range_for_dates(effective_start, effective_end)
 
     q = (
         db.query(
@@ -745,8 +756,7 @@ def get_promoted_sales_by_waiter(
         .join(MenuItem, MenuItem.id == OrderItem.menu_item_id)
         .filter(
             MenuItem.is_promoted.is_(True),
-            Order.created_at >= start_dt,
-            Order.created_at < end_dt,
+            paid_ledger_day_clause(effective_start, effective_end),
             Order.status.in_(("paid", "completed")),
             OrderItem.item_status != "cancelled",
             User.is_deleted.is_(False),

@@ -16,6 +16,7 @@ def _snapshot_user(user: User | None) -> dict[str, Any] | None:
         "id": user.id,
         "username": user.username,
         "role": user.role,
+        "can_cancel_orders": bool(getattr(user, "can_cancel_orders", True)),
         "is_deleted": bool(getattr(user, "is_deleted", False)),
     }
     if getattr(user, "pin_code", None):

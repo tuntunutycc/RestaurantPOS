@@ -78,11 +78,17 @@ def _assert_unpaid(db_session, order_id: int) -> None:
 
 
 def _pay_on(client, db_session, headers, day: datetime, *, total: float, **body) -> int:
-    """Check out through the API, then move the order to `day` (reports filter on created_at)."""
+    """Check out through the API, then stamp ledger day (created_at + voucher_date)."""
     order = _open_order(db_session, total=total)
     res = _checkout(client, headers, order.id, **body)
     assert res.status_code == 200, res.text
-    db_session.query(Order).filter(Order.id == order.id).update({Order.created_at: day})
+    voucher_day = day.strftime("%Y%m%d")
+    db_session.query(Order).filter(Order.id == order.id).update(
+        {
+            Order.created_at: day,
+            Order.voucher_date: voucher_day,
+        }
+    )
     db_session.commit()
     return order.id
 

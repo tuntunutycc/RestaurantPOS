@@ -106,6 +106,7 @@ Each slip must include:
 ### FR-12: ESC/POS Raster Image Output
 - In `escpos_network` backend + `image` mode, system sends ESC/POS raster image bytes.
 - Payload includes printer init, raster image command(s), feed, and cut command.
+- Before cut: `ESC d n` (`n=6`) advances paper past the cutter; image payloads also append ~96 px white bottom margin so the last glyphs are not sliced when the blade sits above the print head.
 - Images taller than 256 px are split into horizontal GS v 0 bands (shared kitchen + cashier path) so long cashier receipts do not stall as one giant bitmap.
 
 ### FR-13: Font Handling

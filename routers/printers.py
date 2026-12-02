@@ -235,9 +235,29 @@ def get_named_printer_health(
 async def test_print_printer(
     printer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(ADMIN_PANEL_ROLES)),
+    current_user: User = Depends(require_roles(CHECKOUT_ROLES)),
 ):
-    """Send a short TEST PRINT slip to this printer. Admin/root only."""
+    """Send a short TEST PRINT slip to this printer.
+
+    Admin/root: any printer. Cashier: active cashier-role printers only
+    (Counter billing Test Print for the selected receipt printer).
+    """
+    role = str(getattr(current_user, "role", "") or "").strip().lower()
+    if role not in ADMIN_PANEL_ROLES:
+        row = (
+            db.query(Printer)
+            .filter(
+                Printer.id == printer_id,
+                Printer.role == "cashier",
+                Printer.is_active.is_(True),
+            )
+            .first()
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Cashiers may only test-print an active cashier printer",
+            )
     try:
         result = await dispatch_printer_test(printer_id=printer_id, db=db)
     except LookupError as exc:

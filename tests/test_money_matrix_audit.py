@@ -309,7 +309,9 @@ def test_matrix_payments_cash_kpay_mmqr_split_and_reports(client, db_session, au
             expected_kpay += 1200.0
             expected_mmqr += 800.0
         paid_ids.append(oid)
-        db_session.query(Order).filter(Order.id == oid).update({Order.created_at: day})
+        db_session.query(Order).filter(Order.id == oid).update(
+            {Order.created_at: day, Order.voucher_date: "20360315"}
+        )
         db_session.commit()
 
     # Order history for that day

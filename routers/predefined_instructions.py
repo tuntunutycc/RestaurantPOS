@@ -9,7 +9,7 @@ from database import get_db
 from models import PredefinedInstruction, User
 from rbac import ADMIN_PANEL_ROLES, POS_ORDER_ROLES
 from schemas import PredefinedInstructionCreate, PredefinedInstructionResponse
-from services.predefined_instructions import seed_predefined_instructions
+from services.predefined_instructions import list_visible_predefined_instructions
 
 router = APIRouter(prefix="/api", tags=["predefined-instructions"])
 
@@ -19,10 +19,12 @@ def list_predefined_instructions(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(POS_ORDER_ROLES)),
 ):
-    """List all quick instruction tags for waiter UI."""
-    seed_predefined_instructions(db)
-    rows = db.query(PredefinedInstruction).order_by(PredefinedInstruction.id.asc()).all()
-    return rows
+    """List quick instruction tags for waiter/admin UI.
+
+    Does **not** re-seed defaults (F1). Fresh installs get defaults from app
+    startup ``seed_predefined_instructions`` only.
+    """
+    return list_visible_predefined_instructions(db)
 
 
 @router.post("/predefined-instructions", response_model=PredefinedInstructionResponse)

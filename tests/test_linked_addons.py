@@ -560,7 +560,12 @@ def test_target_price_rise_changes_no_recorded_money(client, db_session, auth_he
         json={"payment_method": "cash", "amount_tendered": 100000.0, "issue_receipt": True},
     )
     assert pay.status_code == 200, pay.text
-    db_session.query(Order).filter(Order.id == order_id).update({Order.created_at: datetime(2026, 10, 5, 12, 0, 0)})
+    db_session.query(Order).filter(Order.id == order_id).update(
+        {
+            Order.created_at: datetime(2026, 10, 5, 12, 0, 0),
+            Order.voucher_date: "20261005",
+        }
+    )
     db_session.commit()
 
     def snapshot():

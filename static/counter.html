@@ -44,16 +44,29 @@
       border-bottom-color: rgb(37 99 235);
       box-shadow: 0 -2px 6px rgb(37 99 235 / 0.12);
     }
-    /* Menu Items table: keep Name / Actions visible while scrolling horizontally */
+    /* Menu Items table: freeze Serial + Name while scrolling horizontally */
+    #menu-items-table th.menu-col-serial,
+    #menu-items-table td.menu-col-serial {
+      position: sticky;
+      left: 0;
+      z-index: 3;
+      background-color: #fff;
+      box-shadow: 1px 0 0 rgb(226 232 240);
+      min-width: 3.5rem;
+    }
+    #menu-items-table thead th.menu-col-serial {
+      z-index: 4;
+      background-color: #fff;
+    }
     #menu-items-table th.menu-col-name,
     #menu-items-table td.menu-col-name {
       position: sticky;
-      left: 0;
+      left: 3.5rem;
       z-index: 2;
       background-color: #fff;
       box-shadow: 1px 0 0 rgb(226 232 240);
       min-width: 9rem;
-      max-width: 14rem;
+      max-width: 16rem;
     }
     #menu-items-table thead th.menu-col-name {
       z-index: 3;
@@ -485,11 +498,24 @@
 
         <section class="bg-white rounded-lg shadow p-5 border border-slate-100 mt-6">
           <h3 class="text-base font-semibold text-slate-800 mb-1">Item Sales (by quantity)</h3>
-          <p class="text-sm text-slate-500 mb-4">Paid orders only. Cancelled lines are excluded. Click a row for day-by-day trend.</p>
+          <p class="text-sm text-slate-500 mb-4">Paid orders only. Cancelled lines are excluded. Daily or monthly (Myanmar voucher day). Click a row for day-by-day trend.</p>
           <div class="flex flex-wrap items-end gap-3 mb-4">
             <div>
+              <label for="item-sales-period" class="block text-xs font-medium text-slate-600 mb-1">Period</label>
+              <select id="item-sales-period"
+                class="px-3 py-2 border border-slate-300 rounded-md text-sm">
+                <option value="daily">Daily</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </div>
+            <div id="item-sales-day-wrap">
               <label for="item-sales-date" class="block text-xs font-medium text-slate-600 mb-1">Date</label>
               <input type="date" id="item-sales-date"
+                class="px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div id="item-sales-month-wrap" class="hidden">
+              <label for="item-sales-month" class="block text-xs font-medium text-slate-600 mb-1">Month</label>
+              <input type="month" id="item-sales-month"
                 class="px-3 py-2 border border-slate-300 rounded-md text-sm" />
             </div>
             <button type="button" id="btn-load-item-sales"
@@ -626,6 +652,15 @@
                   <option value="">Default</option>
                 </select>
               </label>
+              <button
+                type="button"
+                id="btn-cashier-test-print"
+                class="px-2 py-1 text-xs font-medium rounded-md border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
+                title="Send a test slip to the selected cashier printer"
+                data-i18n="test_print"
+              >
+                Test Print
+              </button>
             </div>
           </div>
           <div class="flex-1 overflow-y-auto p-3">
@@ -1126,7 +1161,7 @@
             <table id="menu-items-table" class="min-w-full text-sm text-left text-slate-700">
               <thead class="text-xs uppercase text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th class="py-2 pr-3 font-semibold text-right w-16">#</th>
+                  <th class="menu-col-serial py-2 pr-3 font-semibold text-right w-16">#</th>
                   <th class="menu-col-name py-2 pr-3 font-semibold">Name</th>
                   <th class="py-2 pr-3 font-semibold">Category</th>
                   <th class="py-2 pr-3 font-semibold text-right">Price</th>
@@ -1180,11 +1215,12 @@
                   <th class="text-left py-2">User</th>
                   <th class="text-left py-2">Role</th>
                   <th class="text-left py-2">PIN</th>
+                  <th class="text-left py-2">Cancel</th>
                   <th class="text-right py-2">Actions</th>
                 </tr>
               </thead>
               <tbody id="users-table-body">
-                <tr><td colspan="4" class="py-3 text-slate-500">Loading…</td></tr>
+                <tr><td colspan="5" class="py-3 text-slate-500">Loading…</td></tr>
               </tbody>
             </table>
           </div>
@@ -1216,6 +1252,13 @@
                 placeholder="e.g. 1234" />
               <p id="user-pin-helper" class="mt-1 text-xs text-slate-500">Required for cashier, waiter, and account roles</p>
               <p id="user-pin-warning" class="mt-1 text-xs text-rose-600 hidden">PIN must be exactly 4 numeric digits</p>
+            </div>
+            <div id="user-can-cancel-wrap" class="hidden">
+              <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none">
+                <input type="checkbox" id="user-can-cancel" class="rounded border-slate-300" checked />
+                <span>Allow cancel orders</span>
+              </label>
+              <p class="mt-1 text-xs text-slate-500">Cashiers only. When off, this user cannot cancel open bills or line items.</p>
             </div>
 
             <button type="submit" id="btn-save-user"
@@ -1391,6 +1434,7 @@
     </div>
   </div>
 
+  <script src="/myanmar-day.js"></script>
   <script src="/auth.js"></script>
   <script src="/toast.js"></script>
   <script src="/i18n.js"></script>

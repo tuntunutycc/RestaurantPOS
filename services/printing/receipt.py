@@ -87,7 +87,7 @@ def build_receipt_text(
         lines.append(f"Order: #{section_ids[0] if section_ids else order_id}")
     lines.extend(
         [
-            f"Location: {location_label}",
+            f"Table: {location_label}",
             f"Served by: {(served_by or '').strip() or 'Unknown'}",
         ]
     )
@@ -96,13 +96,25 @@ def build_receipt_text(
         lines.append(f"Cashier: {cashier_label}")
     if created_at:
         lines.append(f"Time: {created_at}")
+
+    def _line_qty(item: dict[str, Any]) -> int:
+        try:
+            qty = int(item.get("quantity") or 1)
+        except (TypeError, ValueError):
+            qty = 1
+        return qty if qty >= 1 else 1
+
+    printable_items = list(items or [])
+    total_qty = sum(_line_qty(it) for it in printable_items)
+    lines.append(f"Items: {total_qty}  (lines: {len(printable_items)})")
     lines.append("---------------------------------")
 
+    line_no = 0
+
     def _emit_item(item: dict[str, Any]) -> None:
+        nonlocal line_no
         name = str(item.get("name") or item.get("menu_item_name") or "Item")
-        qty = int(item.get("quantity") or 1)
-        if qty < 1:
-            qty = 1
+        qty = _line_qty(item)
         line_total = float(item.get("subtotal") or 0.0)
         try:
             unit_tax = float(item.get("unit_tax_at_sale") or 0.0)
@@ -117,9 +129,10 @@ def build_receipt_text(
         else:
             line_display = max(line_total - (unit_tax * qty), 0.0)
         display_name = f"{name} (ပါဆယ်)" if bool(item.get("is_takeaway")) else name
+        line_no += 1
         # Same density idea as kitchen image slips: one row per sold line so the
         # cashier receipt raster stays shorter (faster thermal draw).
-        lines.append(f"{qty}x {display_name}  {_money(line_display)}")
+        lines.append(f"#{line_no} {qty}x {display_name}  {_money(line_display)}")
         for raw in item.get("selected_modifiers") or []:
             if not isinstance(raw, dict):
                 continue
@@ -147,7 +160,7 @@ def build_receipt_text(
 
     if len(section_ids) > 1:
         by_order: dict[int, list] = {oid: [] for oid in section_ids}
-        for item in items:
+        for item in printable_items:
             try:
                 oid = int(item.get("order_id"))
             except (TypeError, ValueError):
@@ -159,7 +172,7 @@ def build_receipt_text(
             for item in by_order.get(oid) or []:
                 _emit_item(item)
     else:
-        for item in items:
+        for item in printable_items:
             _emit_item(item)
     lines.extend(
         [
@@ -210,6 +223,8 @@ def build_receipt_text(
             "---------------------------------",
             texts.thank_you or "Thank you!",
             *texts.footer_lines,
+            "",
+            "",
             "[ --- CUT RECEIPT --- ]",
             "",
         ]

@@ -44,6 +44,8 @@ from schemas import (
     DailyOrderHistoryLine,
     DailyOrderHistoryOrder,
     DailyOrderHistoryResponse,
+    DailyVoucherHistoryResponse,
+    DailyVoucherHistoryRow,
     MenuItemResponse,
     OrderCheckoutRequest,
     OrderCheckoutResponse,
@@ -108,12 +110,19 @@ _ORDER_CANCEL_ROLE_SET = frozenset(str(r).lower() for r in ORDER_CANCEL_ROLES)
 
 
 def _require_order_cancel_role(user: User) -> None:
-    """Submitted-order cancel is admin/cashier/root only (not waiter)."""
+    """Submitted-order cancel: root/admin always; cashier only when can_cancel_orders."""
     role = str(getattr(user, "role", "") or "").strip().lower()
+    if role in ("root", "admin"):
+        return
     if role not in _ORDER_CANCEL_ROLE_SET:
         raise HTTPException(
             status_code=403,
             detail="Only admin or cashier can cancel submitted order items",
+        )
+    if not bool(getattr(user, "can_cancel_orders", True)):
+        raise HTTPException(
+            status_code=403,
+            detail="Cancel permission is disabled for this user",
         )
 
 
@@ -1078,6 +1087,7 @@ async def cancel_order(
     current_user: User = Depends(require_roles(ORDER_CANCEL_ROLES)),
 ):
     """Cancel an entire active order, release its table if any, and broadcast realtime updates."""
+    _require_order_cancel_role(current_user)
     order = (
         db.query(Order)
         .options(joinedload(Order.order_items))
@@ -1261,6 +1271,40 @@ def list_daily_order_history(
     )
     return _build_daily_history_response(
         day.isoformat(), orders, list_status=status_norm
+    )
+
+
+@router.get("/orders/daily-vouchers", response_model=DailyVoucherHistoryResponse)
+def list_daily_voucher_history(
+    date: str = Query(..., description="Calendar day YYYY-MM-DD (Myanmar voucher day)"),
+    discount: str = Query(
+        "all",
+        description="Filter: all | order | item | any",
+    ),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
+):
+    """Paid vouchers for one day, grouped by voucher number (Admin/Cashier)."""
+    from services.order_history import build_daily_voucher_rows, query_daily_orders
+
+    try:
+        day = parse_history_date(date)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from None
+    normalized = (discount or "all").strip().lower()
+    if normalized not in _DISCOUNT_FILTERS:
+        raise HTTPException(
+            status_code=422,
+            detail="discount must be one of: all, order, item, any",
+        )
+    orders = query_daily_orders(db, day, status="paid", discount=normalized)  # type: ignore[arg-type]
+    rows = build_daily_voucher_rows(orders)
+    grand = round(sum(float(r["total_amount"] or 0.0) for r in rows), 2)
+    return DailyVoucherHistoryResponse(
+        date=day.isoformat(),
+        vouchers=[DailyVoucherHistoryRow(**r) for r in rows],
+        voucher_count=len(rows),
+        grand_total=grand,
     )
 
 
@@ -1975,9 +2019,12 @@ async def checkout_order(
             else:
                 table_name = getattr(getattr(order, "table", None), "name_or_number", None)
                 location_label = str(table_name) if table_name is not None else f"Table #{getattr(order, 'table_id', '')}"
+            from datetime import datetime
+
             from services.slip_time import format_slip_datetime
 
-            created_at_str = format_slip_datetime(getattr(order, "created_at", None))
+            # Invoice Time = checkout/pay moment (not order check-in / created_at).
+            created_at_str = format_slip_datetime(datetime.utcnow())
             # Receipt footer: Subtotal = base+modifiers, Discount = item+order,
             # Tax separate, Grand = payable (line totals − order discount).
             # Payment math above stays on tax-inclusive line subtotals.
@@ -2257,9 +2304,12 @@ async def checkout_orders_by_table(
             location_label = (
                 str(table_name) if table_name is not None else f"Table #{table_id}"
             )
+            from datetime import datetime
+
             from services.slip_time import format_slip_datetime
 
-            created_at_str = format_slip_datetime(getattr(refreshed[0], "created_at", None))
+            # Invoice Time = checkout/pay moment (not earliest order created_at).
+            created_at_str = format_slip_datetime(datetime.utcnow())
             receipt_job = create_receipt_job(
                 db,
                 order_id=refreshed[0].id,

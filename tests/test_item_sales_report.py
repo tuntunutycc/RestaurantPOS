@@ -46,6 +46,8 @@ def test_item_sales_day_and_trend(client, db_session, auth_headers):
             order_type="takeaway",
             payment_method="cash",
             created_at=datetime.fromisoformat(f"{day}T10:00:00"),
+            voucher_date=day.replace("-", ""),
+            voucher_seq=1,
         )
         db_session.add(order)
         db_session.flush()
@@ -67,14 +69,30 @@ def test_item_sales_day_and_trend(client, db_session, auth_headers):
     db_session.commit()
 
     day = client.get(
-        "/api/reports/item-sales?date=2026-11-20",
+        "/api/reports/item-sales?period=daily&date=2026-11-20",
         headers=auth_headers("admin"),
     )
     assert day.status_code == 200, day.text
-    by_name = {r["item_name"]: r for r in day.json()["items"]}
+    body = day.json()
+    assert body["period"] == "daily"
+    assert body["date"] == "2026-11-20"
+    by_name = {r["item_name"]: r for r in body["items"]}
     assert by_name["Tea"]["quantity_sold"] == 3
     assert by_name["Tea"]["revenue"] == 3000.0
     assert by_name["Noodle"]["quantity_sold"] == 1
+
+    month = client.get(
+        "/api/reports/item-sales?period=monthly&date=2026-11",
+        headers=auth_headers("admin"),
+    )
+    assert month.status_code == 200, month.text
+    month_body = month.json()
+    assert month_body["period"] == "monthly"
+    assert month_body["date"] == "2026-11"
+    month_by_name = {r["item_name"]: r for r in month_body["items"]}
+    assert month_by_name["Tea"]["quantity_sold"] == 5
+    assert month_by_name["Tea"]["revenue"] == 5000.0
+    assert month_by_name["Noodle"]["quantity_sold"] == 1
 
     trend = client.get(
         f"/api/reports/item-sales/trend?menu_item_id={tea.id}&from_date=2026-11-20&to_date=2026-11-21",
@@ -113,6 +131,8 @@ def test_item_sales_excludes_cancelled_and_unpaid(client, db_session, auth_heade
         order_type="takeaway",
         payment_method="cash",
         created_at=datetime.fromisoformat("2026-11-22T09:00:00"),
+        voucher_date="20261122",
+        voucher_seq=1,
     )
     open_order = Order(
         status="open",

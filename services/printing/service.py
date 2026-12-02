@@ -455,9 +455,11 @@ def _test_print_route_for_role(role: str) -> str:
 def build_printer_test_ticket_text(
     *, printer_name: str, role: str, db: Session | None = None
 ) -> str:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    from services.slip_time import format_slip_datetime
+
+    now = format_slip_datetime(datetime.utcnow()) or ""
     return (
         f"{'=' * 32}\n"
         f"  TEST PRINT\n"

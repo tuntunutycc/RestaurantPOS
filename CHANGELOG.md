@@ -1,5 +1,104 @@
 # Changelog
 
+## 2026-12-02 — Order History and Account auto-refresh on every paid/cancelled update
+
+### Summary
+`/order-history` and `/account` only loaded once, so a screen left open missed new vouchers, cancellations and the Myanmar day change. Both now refresh themselves silently, like Dashboard Today's overview.
+
+### Changed
+- `static/live-refresh.js` (new, shared) — refreshes on WebSocket `order_completed` / `order_cancelled` / `order_updated` + `takeaways_updated` with status paid/completed/cancelled, tab visible/focus, WebSocket reconnect (catches missed events), and Myanmar midnight (30 s watch). 800 ms debounce, single in-flight request.
+- `static/order-history.js` — `loadHistory({silent})`: no "Loading…" flash, no toast/error row on failure (last good data stays), stale responses ignored if the user changed date/view meanwhile. Search text, filters and an open detail modal are preserved. At midnight the picker moves to the new day only if it still showed the previous day; a deliberately chosen older date stays.
+- `static/account.js` — Overview KPIs + "by cashier (today)" reload; on the History tab the charts/range list reload too. At midnight default end/start/year and date-picker min/max advance (custom ranges untouched).
+- `order-history.html`, `account.html` — load `/live-refresh.js`
+- Specs: `feature-daily-order-history` (FR-H-LIVE), `feature-account-reports` (FR-A5b) + validation tables
+- `tests/test_live_refresh_e2e.py` — 7 real-browser tests (new bill appears without click; search/modal preserved; failed refresh stays quiet; midnight follow / older date untouched; Account KPIs update; Account defaults advance). Disabling the wiring makes all 7 fail.
+- No API/schema change
+
+## 2026-12-02 — Extra verification suites for Myanmar ledger day / checkout recording
+
+### Summary
+Test-only change (no API/schema/UI change). Adds independent ways to prove paid vouchers are recorded exactly once under the correct Myanmar day.
+
+### Added
+- `tests/test_myanmar_day_js_parity.py` — differential test: `static/myanmar-day.js` vs server `voucher_date_for` / `myanmar_calendar_date` across boundaries, month/year ends and leap day (13 tests)
+- `tests/test_checkout_reconciliation_stress.py` — concurrent checkouts on file SQLite: every paid order has exactly one voucher, no seq gaps/duplicates, sales report == sum of vouchers
+- Mutation-checked: breaking the JS offset, server offset, report ledger filter, voucher sequence or cashier total each makes at least one test fail
+- Fixed flaky `test_chaos_double_checkout_and_double_submit_idempotent`: it ran threads on the in-memory `client`, which shares one SQLAlchemy Session across threads (spurious 401 / "transaction is closed"). Now a deterministic sequential replay; real parallel races stay in `test_concurrency_file_sqlite.py` (file SQLite, Session per request). Test-only; production code unaffected.
+- Stability: new backend suites 15/15 repeated runs, UI tender/overview/default-date/checkout tests 5/5
+
+## 2026-12-02 — Screens now use the Myanmar ledger day (no more "added to yesterday")
+
+### Summary
+The server files every checkout under the Myanmar day (`voucher_date`), but several screens picked "today" from the device clock or UTC (`toISOString()`). Around Myanmar midnight (00:00–06:30 on a UTC/other-timezone device, or always for item-sales trend) they defaulted to — or queried — yesterday, so new vouchers looked like they were going into yesterday's ledger. All "today"/range defaults now come from one Myanmar-day helper.
+
+### Changed
+- `static/myanmar-day.js` (new) — `myanmarDay.todayIso / monthIso / monthStartIso / year / addDaysIso` (UTC+06:30, timezone-independent calendar math)
+- `static/counter.js` — Sales History, Sales Reports, Item Sales (+ trend range off-by-one fix), Staff/Incentives defaults, chart year
+- `static/order-history.js` — default date; `static/account.js` — default range, bounds, today/by-cashier, year (matches server's account window)
+- `counter.html`, `order-history.html`, `account.html` — load `myanmar-day.js`
+- `tests/test_myanmar_midnight_boundary.py` — checkout with frozen clock at 23:30 / 00:01 / 06:29 / 23:59 Myanmar: voucher, Order History, Daily Vouchers, Sales Reports, daily chart, by-cashier and Today's summary all agree on one day
+- `tests/test_pos_ui_e2e.py` — device timezone UTC / Yangon / New York at 00:30 Myanmar → defaults are the Myanmar day (UTC + New York fail without the fix)
+- No API/schema change
+
+## 2026-12-02 — Dashboard Today's overview auto-refresh (day rollover + payments)
+
+### Summary
+Server totals were already correct (`voucher_date` = Myanmar today), but Counter Dashboard only loaded Overview on page open / tab click. A screen left open overnight kept showing yesterday's data, and new checkouts did not update it. Overview now refreshes silently at Myanmar midnight, when the tab regains focus, and after paid/completed WebSocket events.
+
+### Changed
+- `static/counter.js` — `myanmarLedgerDayKey()` (UTC+06:30), 30s day-watch, `visibilitychange`/`focus` refresh, WS `order_completed` / paid `order_updated` → `scheduleDashboardOverviewRefresh()`; `loadDashboardSummary({silent})` avoids blank flash
+- `tests/test_pos_ui_e2e.py` — midnight rollover (Playwright clock) + payment-triggered refresh (both fail without the fix)
+- No API/schema change; Account page summary unchanged (still loads once)
+
+## 2026-12-02 — Cashier tender fields editable (Cash / KPay / MMQR / Split)
+
+### Summary
+Counter checkout auto-filled Grand Total on every `input` event, so Backspace-to-empty immediately snapped the amount back and cashiers could not type the customer's real amount. Tender auto-fill now runs only on programmatic updates (select order, method switch, discount/total change), not while typing.
+
+### Changed
+- `static/counter.js` — `checkoutTenderTyping` + `recalculateCheckoutTotalsFromTenderInput()` for `#amount-tendered`, split cash, split KPay/MMQR listeners
+- `tests/test_pos_ui_e2e.py` — real keyboard Backspace/type test for cash, KPay, MMQR, split cash (fails without the fix)
+- Server validation unchanged: cash ≥ bill; KPay/MMQR exact; split rules as before
+
+## 2026-12-01 — Paid money reports unify on Myanmar `voucher_date`
+
+### Summary
+All paid-money report filters/groupings now use the Myanmar checkout ledger day (`Order.voucher_date`), so settlement and charts match “today” / voucher history after Myanmar midnight. Legacy paid rows with null `voucher_date` still fall back to `created_at` inside the same Myanmar day window.
+
+### Changed
+- `services/report_access.py` — `paid_ledger_day_clause` / month / year helpers
+- `routers/reports.py` — sales period, item-sales (+ trend), daily/monthly charts, category, by-cashier/staff/promoted use ledger clauses; defaults use `myanmar_calendar_date()`
+- Hourly trend: day membership = `voucher_date`; hour buckets still `created_at` (no `paid_at` yet)
+- Tests: cross-midnight attribution + legacy null-voucher fallback
+- Specs: payment-kpay, waiter-incentives, daily-order-history, cashier-reports, voucher-number, FEEDBACK_BACKLOG — paid days = Myanmar `voucher_date`
+- Cancellations (all-time) unchanged
+
+## 2026-12-01 — Feedback backlog safe waves (remaining 15)
+
+### Summary
+Shipped the remaining owner-feedback items in seven small waves: Myanmar ledger day for “today”/reports, receipt Table label + checkout Time + cut-feed verify, cashier Test Print + Order History Home, sold-out beside name + frozen Serial/Name, slip line numbers/item count + monthly Item Sales, Daily Voucher History + Quick Instruction seed-once, and per-cashier `can_cancel_orders`.
+
+### Changed
+- Myanmar day / `voucher_date` for overview + item/period reports; slip times via Myanmar TZ
+- Receipt `Table:` + pay-moment `Time:`; cut-feed unit tests
+- Counter billing Test Print (cashier ACL); Order History `← Home` + View=Vouchers
+- Menu grid: sticky `#`+Name; cashier availability toggle beside name
+- Combined kitchen + receipt: `Items: N (lines: M)` + `#n`
+- `GET /api/reports/item-sales?period=daily|monthly`
+- `GET /api/orders/daily-vouchers`; predefined-instructions seed-once marker
+- `User.can_cancel_orders` + Staff Management toggle; cancel endpoints enforce
+- Specs: `FEEDBACK_BACKLOG_2026-12-01.md` implement section; full `pytest tests/` gate **832 passed**
+
+## 2026-12-01 — Extra feed before thermal cut (no half-letter slice)
+
+### Summary
+Receipt/kitchen ESC/POS payloads now advance paper with `ESC d 6` (and ~96 px white margin in image mode) before the cut command, so the blade no longer clips the last line.
+
+### Changed
+- `services/printing/ticket.py` — `CUT_FEED_LINES` / `CUT_MARGIN_PX` + `_append_feed_and_cut`
+- `services/printing/receipt.py` — blank lines above cut marker
+- Specs + kitchen/receipt print tests
+
 ## 2026-12-01 — Chaos & reconciliation audit suite
 
 ### Summary

@@ -19,21 +19,19 @@ _ANALYTICS_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_ACCOUNT, ROLE_CASHIER]
 _PAID_STATUSES = ("paid", "completed")
 
 
-def _month_bounds_utc(now: datetime | None = None) -> tuple[datetime, datetime]:
-    now = now or datetime.utcnow()
-    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if now.month == 12:
-        end = datetime(now.year + 1, 1, 1)
-    else:
-        end = datetime(now.year, now.month + 1, 1)
-    return start, end
+def _myanmar_month_voucher_prefix(now: datetime | None = None) -> str:
+    """`YYYYMM` prefix for Myanmar calendar month (matches voucher_date)."""
+    from services.myanmar_time import myanmar_calendar_date
+
+    d = myanmar_calendar_date(now)
+    return f"{d.year:04d}{d.month:02d}"
 
 
 def _aggregate_payment_totals(
     db: Session,
     *,
-    start_dt: datetime,
-    end_dt: datetime,
+    voucher_date: str | None = None,
+    voucher_date_prefix: str | None = None,
     checked_out_by_id: int | None = None,
 ) -> PaymentMethodTotalsResponse:
     cash_expr = summed(cash_part())
@@ -43,10 +41,12 @@ def _aggregate_payment_totals(
     tax_expr = func.coalesce(func.sum(func.coalesce(Order.tax_amount, 0.0)), 0.0)
     grand_expr = func.coalesce(func.sum(Order.total_amount), 0.0)
     q = db.query(cash_expr, mobile_expr, tax_expr, grand_expr, kpay_expr, mmqr_expr).filter(
-        Order.created_at >= start_dt,
-        Order.created_at < end_dt,
         Order.status.in_(_PAID_STATUSES),
     )
+    if voucher_date is not None:
+        q = q.filter(Order.voucher_date == voucher_date)
+    if voucher_date_prefix is not None:
+        q = q.filter(Order.voucher_date.like(f"{voucher_date_prefix}%"))
     if checked_out_by_id is not None:
         q = q.filter(Order.checked_out_by_id == checked_out_by_id)
 
@@ -76,23 +76,20 @@ def get_sales_breakdown(
     Return today and current-month paid-order totals grouped by payment method.
     Cashiers see only orders they checked out; admin/root/account see store-wide totals.
     """
-    now = datetime.utcnow()
-    start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = start_of_day + timedelta(days=1)
-    month_start, month_end = _month_bounds_utc(now)
+    from services.voucher import voucher_date_for
 
     scope_user_id = current_user.id if current_user.role == ROLE_CASHIER else None
+    today_vd = voucher_date_for()
+    month_prefix = _myanmar_month_voucher_prefix()
 
     today = _aggregate_payment_totals(
         db,
-        start_dt=start_of_day,
-        end_dt=end_of_day,
+        voucher_date=today_vd,
         checked_out_by_id=scope_user_id,
     )
     month = _aggregate_payment_totals(
         db,
-        start_dt=month_start,
-        end_dt=month_end,
+        voucher_date_prefix=month_prefix,
         checked_out_by_id=scope_user_id,
     )
     return SalesBreakdownResponse(today=today, month=month)

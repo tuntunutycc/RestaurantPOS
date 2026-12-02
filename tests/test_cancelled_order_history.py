@@ -150,6 +150,14 @@ def test_partial_cancel_paid_voucher_appears_in_cancelled_history(
     assert pay.status_code == 200, pay.text
     assert pay.json()["status"] == "paid"
     assert pay.json().get("voucher_no")
+    # History day follows voucher_date after checkout — pin to the test day.
+    db_session.query(Order).filter(Order.id == order_id).update(
+        {
+            Order.created_at: datetime(2026, 11, 27, 9, 0, 0),
+            Order.voucher_date: "20261127",
+        }
+    )
+    db_session.commit()
 
     cancelled_list = client.get(
         "/api/orders/daily-history?date=2026-11-27&status=cancelled",
@@ -206,6 +214,8 @@ def test_paid_history_default_unchanged(client, db_session, auth_headers):
         order_type="takeaway",
         payment_method="cash",
         created_at=datetime(2026, 11, 26, 12, 0, 0),
+        voucher_date="20261126",
+        voucher_seq=1,
     )
     db_session.add(order)
     db_session.flush()

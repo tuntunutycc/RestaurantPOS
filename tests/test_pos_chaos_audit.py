@@ -16,7 +16,6 @@ import subprocess
 import sys
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -940,13 +939,17 @@ def test_chaos_double_checkout_and_double_submit_idempotent(
         "issue_receipt": False,
     }
 
-    def _pay(_):
-        return client.put(
+    # Deterministic (sequential) replay of a double/triple tap. True parallel
+    # races live in test_concurrency_file_sqlite.py::test_double_checkout_race_only_one_paid
+    # (file SQLite, one Session per request). The in-memory `client` fixture shares
+    # a single Session across threads, so threading here is flaky (spurious 401).
+    codes = [
+        client.put(
             f"/api/orders/{oid}/checkout", headers=cashier, json=payload
         ).status_code
-
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        codes = list(ex.map(_pay, range(3)))
+        for _ in range(3)
+    ]
+    assert codes[0] == 200, codes
     assert codes.count(200) == 1, codes
     assert all(c in (200, 400, 409) for c in codes), codes
     db_session.expire_all()

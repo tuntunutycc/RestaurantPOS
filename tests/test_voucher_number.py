@@ -278,17 +278,22 @@ def test_voucher_is_in_checkout_details_status_update_and_history(
     details = client.get(f"/api/orders/{order.id}/details", headers=auth_headers("waiter"))
     assert details.json()["voucher_no"] == number
 
-    db_session.query(Order).filter(Order.id == order.id).update({Order.created_at: day_dt})
+    # Stamp ledger day to the history date (voucher_date drives daily history).
+    db_session.query(Order).filter(Order.id == order.id).update(
+        {Order.created_at: day_dt, Order.voucher_date: "20340405"}
+    )
     db_session.commit()
     hist = client.get("/api/orders/daily-history?date=2034-04-05", headers=auth_headers("cashier"))
     assert hist.status_code == 200, hist.text
-    assert [o["voucher_no"] for o in hist.json()["orders"] if o["id"] == order.id] == [number]
+    assert [o["voucher_no"] for o in hist.json()["orders"] if o["id"] == order.id] == [
+        "20340405-0001"
+    ]
 
     openpyxl = pytest.importorskip("openpyxl")
     export = client.get("/api/orders/daily-history/export?date=2034-04-05", headers=auth_headers("cashier"))
     rows = list(openpyxl.load_workbook(BytesIO(export.content)).active.iter_rows(values_only=True))
     assert rows[0][:2] == ("Order ID", "Voucher No")
-    assert [r[1] for r in rows[1:] if r and r[0] == order.id] == [number]
+    assert [r[1] for r in rows[1:] if r and r[0] == order.id] == ["20340405-0001"]
 
 
 def test_history_shows_no_voucher_for_an_order_from_before_the_feature(client, db_session, auth_headers):

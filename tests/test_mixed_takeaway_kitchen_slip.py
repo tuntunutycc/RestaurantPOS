@@ -110,7 +110,11 @@ def _mixed(client, auth_headers, table, dine, pack, pack2):
 
 
 def _line_of(text: str, name: str) -> str:
-    return next(line for line in text.splitlines() if name in line)
+    import re
+
+    line = next(ln for ln in text.splitlines() if name in ln)
+    # D4: combined slips prefix "#n "; strip for equality checks.
+    return re.sub(r"^#\d+\s+", "", line.strip())
 
 
 # —— kitchen slip, both modes ——
@@ -146,12 +150,12 @@ def test_combined_slip_marks_line_by_line_and_header_stays_table(client, db_sess
     text = slip_texts[0][1]
     assert "Table:" in text and "TAKEAWAY" not in text
     assert f"Order: #{order['id']}" in text
-    assert _line_of(text, dine.name).strip() == f"1x {dine.name}"
-    assert _line_of(text, pack.name).strip() == f"2x {pack.name} {MARK}"
-    assert _line_of(text, pack2.name).strip() == f"3x {pack2.name} {MARK}"
+    assert _line_of(text, dine.name) == f"1x {dine.name}"
+    assert _line_of(text, pack.name) == f"2x {pack.name} {MARK}"
+    assert _line_of(text, pack2.name) == f"3x {pack2.name} {MARK}"
     assert text.count(MARK) == 2
     # Add-on and note sit under the marked parent line; the add-on itself is not marked again.
-    block = text.split(f"2x {pack.name} {MARK}", 1)[1].split("-----", 1)[0]
+    block = text.split(f"{pack.name} {MARK}", 1)[1].split("-----", 1)[0]
     assert "+ Egg" in block and "Note: no salt" in block and MARK not in block
 
 
@@ -164,7 +168,7 @@ def test_later_batch_on_same_table_keeps_flags(client, db_session, auth_headers,
     assert second["id"] != first["id"]
     text = slip_texts[0][1]
     assert f"Order: #{second['id']}" in text or "Batch: #1" in text
-    assert _line_of(text, pack.name).strip() == f"1x {pack.name} {MARK}"
+    assert _line_of(text, pack.name) == f"1x {pack.name} {MARK}"
     assert MARK not in _line_of(text, dine.name)
 
 
@@ -231,11 +235,14 @@ def test_table_details_receipt_and_history_keep_the_flag_per_line(client, db_ses
     from services.printing.receipt import build_receipt_text
 
     text = build_receipt_text(**receipt.payload)
-    assert _line_of(text, pack.name).strip().startswith(f"2x {pack.name} {MARK}")
+    assert _line_of(text, pack.name).startswith(f"2x {pack.name} {MARK}")
     assert MARK not in _line_of(text, dine.name)
 
-    day = db_session.query(Order).filter(Order.id == order["id"]).first().created_at
-    hist = client.get(f"/api/orders/daily-history?date={day.strftime('%Y-%m-%d')}", headers=auth_headers("cashier"))
+    paid_order = db_session.query(Order).filter(Order.id == order["id"]).first()
+    # History keys off voucher_date (Myanmar checkout day).
+    vd = paid_order.voucher_date or paid_order.created_at.strftime("%Y%m%d")
+    hist_day = f"{vd[0:4]}-{vd[4:6]}-{vd[6:8]}"
+    hist = client.get(f"/api/orders/daily-history?date={hist_day}", headers=auth_headers("cashier"))
     assert hist.status_code == 200, hist.text
     entry = next(o for o in hist.json()["orders"] if o["id"] == order["id"])
     hist_flags = {}
