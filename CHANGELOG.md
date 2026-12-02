@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-02 — No-printer test round: offline checkout, upgrade, sync, fresh install
+
+### Summary
+Ran every check from the plan that does not need a physical printer. No product behaviour changed. Spec notes: `specs/qa-next-test-plan-2026-12-02.md` §7.
+
+### Added (tests)
+- `tests/test_offline_order_flow.py` — with the internet blocked, a waiter submits and a cashier checks out through the real screens; the order is `paid`, gets a voucher, and the file backend writes a receipt.
+- `tests/test_schema_upgrade.py` — an older database (columns removed, legacy one-order-per-table and unique-voucher indexes) opens on the current server with the paid total, voucher and menu defaults intact.
+- `tests/test_device_and_sync.py` — a second screen updates on its own when an order is taken; admin screens in Myanmar fit a 390px phone; the waiter screen survives 20 network drops.
+- `tests/test_fresh_install.py` — empty database, root seed, first login, and proof the repo `pos.db` is not touched.
+- Image upload was checked and is not part of the current UI. No screen uploads or displays a menu photo, and Admin save clears `image_url`. The old API endpoints stay for compatibility. No upload test was kept.
+
+### Verified (already covered, re-checked)
+- Printer failure after payment keeps the order paid and returns a warning, for both single checkout and table settle (`tests/test_cashier_receipt_printing.py`).
+- Wi-Fi drop mid-order and the Myanmar midnight boundary are covered by `tests/test_04_chaos_audit.py`, `tests/test_myanmar_midnight_boundary.py` and `tests/test_myanmar_ledger_day.py`.
+
+### Not run
+- Real USB/LAN printers — no printer on the dev machine; check on the deployed computer.
+
+## 2026-12-02 — Offline-safe UI assets, Myanmar dictionary parity, coverage tooling
+
+### Summary
+A no-internet audit (LAN up, internet blocked) showed every page depends on `cdn.tailwindcss.com` and the dashboards on `cdn.jsdelivr.net`. Without them the UI rendered as plain unstyled HTML with every `.hidden` modal/panel visible and no charts — silently, with no JS error. Specs: `specs/feature-offline-assets/`, `specs/feature-i18n-parity/`; plan and evidence: `specs/qa-next-test-plan-2026-12-02.md`.
+
+### Fixed
+- **UI unusable when the shop loses internet.** Tailwind (Play CDN build 3.4.17) and Chart.js (4.6.2) are now served from `static/vendor/` (pinned, with SHA-256 checksums in `static/vendor/MANIFEST.txt`) and all 10 HTML pages reference the local files. No markup, API or schema change.
+- **22 UI texts showed English on Myanmar screens** (`sold_out`, `tax`, `test_print`, `network_offline`, `ws_reconnecting`, ...). Myanmar text added. `cancel_item_confirm` (used by the cashier cancel-item dialog but defined nowhere) is now defined in both languages. **Owner: please read the 23 new Myanmar strings once and adjust wording to shop terms.**
+
+### Added (tests / tooling)
+- `tests/test_offline_assets.py` (15): no external `<script>`/`<link>` in `static/`, vendor files pinned + served + revalidated, and a real-browser run per page (login, pin-login, setup, waiter, table dashboard, counter root + cashier, account, order history) with every non-local request blocked: Tailwind loaded, zero visible `.hidden` elements, Chart.js on dashboards, no attempted internet request.
+- `tests/test_i18n_parity.py` (6): every `en` key has Myanmar text, no `my`-only keys, every key used by pages is defined, no duplicate keys, no blank/English-copy values.
+- `requirements-dev.txt` (`pytest-cov`, `pytest-timeout`, `playwright`) and `.coveragerc`; coverage output is git-ignored. Run: `pytest tests --timeout=240 --cov`.
+
+### Verified
+- Full suite: **1255 passed**, no timeouts (per-test limit 240 s), ~17 min including browser tests. Total line+branch coverage **90 %** (7038 statements). Both new test files fail on the previous code (22 missing keys; external CDN references) and pass now.
+- Lowest-covered areas (candidates for the next tests): table-settle error branches in `checkout_orders_by_table`, receipt-print-failure warning after payment (single and table checkout), voucher-clash retry exhaustion, startup migrations in `main.py` `lifespan` / `_ensure_order_items_cancelled_status_constraint`, `services/schema_repair.py`, printer-settings migrations, `routers/users.py` / `routers/setup.py` error branches.
+
+### Notes
+- Not changed: Tailwind still compiles in the browser (Play CDN build). A pre-built CSS file would be faster and smaller but needs a build step; deferred.
+- Security items from the plan (PIN lockout, unauthenticated `/ws`, default JWT secret, upload limits) wait for owner decisions.
+
 ## 2026-12-02 — Phase 4 chaos, security & financial audit + 7 fixes
 
 ### Summary
