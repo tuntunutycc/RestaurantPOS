@@ -124,3 +124,71 @@ process.stdout.write(JSON.stringify(cases.map(([d,n]) => md.addDaysIso(d,n))));
         )
         assert proc.returncode == 0, proc.stderr
         assert json.loads(proc.stdout) == expected, tz
+
+
+_FORMAT_SCRIPT = r"""
+const fs = require('fs'), vm = require('vm');
+const ctx = { window: {} }; vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+const md = ctx.window.myanmarDay;
+const inputs = JSON.parse(fs.readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(inputs.map((s) => md.formatDateTime(s))));
+"""
+
+
+def _run_format(inputs: list, tz: str) -> list:
+    proc = subprocess.run(
+        [NODE, "-e", _FORMAT_SCRIPT, str(JS_FILE)],
+        input=json.dumps(inputs),
+        capture_output=True,
+        text=True,
+        env={"TZ": tz, "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize("tz", DEVICE_TIMEZONES)
+def test_format_datetime_naive_utc_is_myanmar_wall_clock_on_any_device(tz):
+    """The exact value the API returns for a 09:30 Myanmar checkout (03:00 UTC)."""
+    assert _run_format(["2026-12-02T03:00:00"], tz) == ["2026-12-02 09:30:00"]
+
+
+@pytest.mark.parametrize("tz", DEVICE_TIMEZONES)
+def test_format_datetime_honours_explicit_zone_and_edge_inputs(tz):
+    got = _run_format(
+        [
+            "2026-12-02T03:00:00Z",
+            "2026-12-02T09:30:00+06:30",
+            "2026-12-02T03:00:00.123456",  # microseconds from Python isoformat()
+            "2026-12-01T17:30:00",  # Myanmar midnight → next day 00:00
+            "",
+            None,
+            "not-a-date",
+        ],
+        tz,
+    )
+    assert got == [
+        "2026-12-02 09:30:00",
+        "2026-12-02 09:30:00",
+        "2026-12-02 09:30:00",
+        "2026-12-02 00:00:00",
+        "—",
+        "—",
+        "not-a-date",
+    ]
+
+
+@pytest.mark.parametrize("tz", ["UTC", "Asia/Yangon", "America/New_York"])
+def test_format_datetime_matches_server_conversion_for_random_instants(tz):
+    from services.voucher import VOUCHER_UTC_OFFSET
+
+    rng = random.Random(7)
+    start = datetime(2020, 1, 1)
+    span = int((datetime(2040, 1, 1) - start).total_seconds())
+    instants = [start + timedelta(seconds=rng.randrange(span)) for _ in range(1500)]
+    got = _run_format([i.isoformat() for i in instants], tz)
+    want = [(i + VOUCHER_UTC_OFFSET).strftime("%Y-%m-%d %H:%M:%S") for i in instants]
+    bad = [(i, g, w) for i, g, w in zip(instants, got, want) if g != w]
+    assert not bad, f"tz={tz} {bad[:3]}"

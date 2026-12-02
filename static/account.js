@@ -1,4 +1,22 @@
 (function () {
+  // Cached HTML from an older deploy may not load newer helper scripts (or loads an older copy).
+  // Fetch what is missing now instead of crashing and leaving every tab dead.
+  (function ensureHelpers() {
+    function load(path, present) {
+      if (present()) return;
+      try {
+        const x = new XMLHttpRequest();
+        x.open('GET', path + '?_=' + Date.now(), false);
+        x.send();
+        if (x.status === 200) (0, eval)(x.responseText);
+      } catch (_) {
+        /* offline: fall through, callers are null-safe where optional */
+      }
+    }
+    load('/myanmar-day.js', () => window.myanmarDay && typeof window.myanmarDay.formatDateTime === 'function');
+    load('/live-refresh.js', () => window.liveRefresh);
+  })();
+
   if (!window.auth || !window.auth.requireAuth() || !window.auth.requireRole(["account"])) return;
   window.auth.renderNav("pos-nav");
 

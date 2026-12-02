@@ -24,7 +24,7 @@
   const PIN_ROLES = ["account", "cashier", "waiter"];
 
   function t(key, fallback) {
-    return window.i18n?.t?.(key) || fallback || key;
+    return window.i18n?.t?.(key, fallback) || fallback || key;
   }
 
   function ensureChangePasswordModal() {
@@ -212,7 +212,7 @@
     const langLabel = lang === "my" ? "မြန်မာ" : "EN";
     const showChangePassword = PASSWORD_ROLES.indexOf(role) !== -1 && PIN_ROLES.indexOf(role) === -1;
     const showTakeOrders = role === "cashier" || role === "waiter";
-    const showOrderHistory = role === "root" || role === "admin" || role === "cashier";
+    const showOrderHistory = role === "root" || role === "admin" || role === "cashier" || role === "account";
     const changePasswordBtn = showChangePassword
       ? '<button type="button" id="pos-change-password-btn" data-i18n="change_password" class="px-3 py-1.5 bg-amber-600 text-white text-sm font-medium rounded hover:bg-amber-700">Change Password</button>'
       : "";

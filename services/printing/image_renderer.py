@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -326,6 +328,109 @@ def _draw_banner(
     draw.text((x - bbox[0], y + (height - text_h) // 2 - bbox[1]), text, fill=255, font=font)
 
 
+# --- line wrapping -----------------------------------------------------------
+# The canvas is only 384/576 px wide. A long Burmese dish name (or a name plus a
+# 7-digit price) used to be drawn past the right edge and silently cut off by the
+# printer. Lines that do not fit are now wrapped; continuation lines are indented.
+CONTINUATION_INDENT = "   "
+_VIRAMA = "\u1039"  # stacks the next consonant under this one (never split)
+_ASAT = "\u103a"  # kills the vowel of the preceding consonant (final consonant)
+
+
+def _break_points(text: str) -> list[int]:
+    """Indices ``i`` where ``text`` may be cut into ``text[:i]`` / ``text[i:]``.
+
+    Burmese has no word spaces, so a cut must land on a syllable boundary:
+    never before a combining mark (vowel sign, medial, tone mark, asat), never
+    between a consonant and its virama / after a virama, and never before a
+    final consonant that carries an asat (``န်``) or a stack (``က္က``).
+    Latin text may also break after a space.
+    """
+    points: list[int] = []
+    for i in range(1, len(text)):
+        prev, cur = text[i - 1], text[i]
+        if cur.isspace() or prev.isspace():
+            points.append(i)
+            continue
+        if unicodedata.category(cur)[0] in ("M", "C"):
+            continue
+        if prev == _VIRAMA:
+            continue
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if _is_myanmar_char(cur) and nxt in (_ASAT, _VIRAMA):
+            continue
+        points.append(i)
+    return points
+
+
+def _wrap_line(line: str, max_width: int, measure: Callable[[str], int]) -> list[str]:
+    """Greedy wrap of one ticket line so every segment measures <= ``max_width``."""
+    if not line or measure(line) <= max_width:
+        return [line]
+    leading = line[: len(line) - len(line.lstrip(" "))]
+    prefix = leading + CONTINUATION_INDENT
+    segments: list[str] = []
+    rest = line.rstrip()
+    first = True
+    while rest:
+        lead = "" if first else prefix
+        if measure(lead + rest) <= max_width:
+            segments.append(lead + rest)
+            break
+        points = _break_points(rest)
+        if not points:
+            segments.append(lead + rest)
+            break
+        # largest cut that still fits (binary search; width grows with the cut)
+        lo, hi, best = 0, len(points) - 1, -1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if measure(lead + rest[: points[mid]].rstrip()) <= max_width:
+                best, lo = mid, mid + 1
+            else:
+                hi = mid - 1
+        cut = points[best] if best >= 0 else points[0]  # a single glyph wider than the paper
+        # prefer ending on a space when that wastes less than half of the line
+        space_cuts = [p for p in points[: best + 1] if rest[p - 1].isspace()] if best >= 0 else []
+        if space_cuts and space_cuts[-1] * 2 >= cut:
+            cut = space_cuts[-1]
+        head, rest = rest[:cut].rstrip(), rest[cut:].lstrip(" ")
+        segments.append(lead + head)
+        first = False
+    return segments
+
+
+def _line_measurer(
+    myanmar_font: ImageFont.ImageFont,
+    latin_font: ImageFont.ImageFont,
+    myanmar_font_path: Path | None,
+) -> Callable[[str], int]:
+    probe = ImageDraw.Draw(Image.new("L", (8, 8), 255))
+
+    def measure(text: str) -> int:
+        return _measure_line(
+            probe, text, myanmar_font, latin_font, myanmar_font_path=myanmar_font_path
+        )[0]
+
+    return measure
+
+
+def measure_ticket_line(text: str, *, font_path: str | None = None) -> int:
+    """Rendered pixel width of ``text`` on one line (same fonts as the ticket)."""
+    myanmar_font, latin_font, myanmar_path = _load_font_chain(font_path)
+    return _line_measurer(myanmar_font, latin_font, myanmar_path)(text)
+
+
+def wrap_ticket_line(
+    text: str, *, paper_width_px: int = 576, font_path: str | None = None
+) -> list[str]:
+    """Wrap ``text`` exactly as ``render_ticket_image`` does for this paper width."""
+    width = paper_width_px if paper_width_px in (384, 576) else 576
+    myanmar_font, latin_font, myanmar_path = _load_font_chain(font_path)
+    measure = _line_measurer(myanmar_font, latin_font, myanmar_path)
+    return _wrap_line(text, width - 2 * PADDING_X_PX, measure)
+
+
 def render_ticket_image(
     ticket_text: str,
     *,
@@ -341,7 +446,15 @@ def render_ticket_image(
         shaping_backend(),
     )
     myanmar_font, latin_font, myanmar_font_path = _load_font_chain(font_path)
-    lines = ticket_text.rstrip("\n").splitlines() or [""]
+    raw_lines = ticket_text.rstrip("\n").splitlines() or [""]
+    measure = _line_measurer(myanmar_font, latin_font, myanmar_font_path)
+    max_text_width = width - 2 * PADDING_X_PX
+    lines: list[str] = []
+    for raw in raw_lines:
+        if is_banner_line(raw):
+            lines.append(raw)
+        else:
+            lines.extend(_wrap_line(raw, max_text_width, measure))
     banner_font: ImageFont.ImageFont | None = None
     if any(is_banner_line(line) for line in lines):
         banner_font = _load_font_chain(font_path, BANNER_FONT_SIZE)[1]

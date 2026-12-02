@@ -1,5 +1,139 @@
 # Changelog
 
+## 2026-12-02 — Phase 4 chaos, security & financial audit + 7 fixes
+
+### Summary
+New `tests/test_04_chaos_audit.py`: (1) a deterministic **50-order chaotic shift** (dine-in, takeaway, add-ons, appended rounds, partial voids, cancellations, % / fixed discounts, cash + KPay/MMQR splits, mid-shift menu price/name edits, oversell attempts) reconciled to the cent against an independent Decimal model and every report, with `PRAGMA integrity_check` / `foreign_key_check`; (2) **OpenAPI-driven fuzzing** of every route (~100 routes x root / waiter / anonymous x hostile bodies, queries, paths, uploads); (3) security probes (SQLi, JWT forgery, traversal, upload, anonymous sweep); (4) **Playwright "impatient waiter"** (390x844 + 1440x900): rage-click submit / pay, two cashiers paying the same bill, reload / Back mid-flow, Wi-Fi drop during submit / payment / WebSocket, lost-response retry, stored XSS across every screen. Isolated temp SQLite per test; printers mocked. Spec: `specs/feature-chaos-audit-qa/`. Reconciliation artefact: `test_artifacts/phase4_shift_reconciliation.json`.
+
+### Fixed (found by the suite)
+- **Duplicate order on retry after a lost response** — a submit that reached the server but whose answer was lost (Wi-Fi) created a *second* order, second kitchen tickets and double stock use when the waiter tapped again. New optional `client_request_id` on `POST /orders/submit` (same key + payload replays the first result; different payload `409`); `waiter.js` keeps one key per cart until a submit succeeds. Table `submit_requests` is created automatically.
+- **"Connection lost — reconnecting…" banner stuck forever** after a short Wi-Fi blip (the socket survived, so `onopen` never cleared it). Waiter and Counter now clear it and resync on the browser `online` event.
+- **500 on lone surrogates / deeply nested JSON** — the 422 error reporter itself crashed. Echoed input is now sanitised and bounded.
+- **Poisoned rows** — an unpaired surrogate inside `modifiers_config` was stored, after which every read of that item answered 500. Such bodies are now refused with `422`.
+- **500 on out-of-range numbers** — ids beyond 64 bit in a path (`404`) or body (`422`) no longer reach SQLite.
+- **500 on `null` stock fields** in `PUT /menu-items/{id}` (`track_stock`, `stock_qty`, `sort_order`) → `422`.
+- **Waiter menu card broke on a long unbroken name** (typical for Burmese): the "+" button was pushed out of the card and covered by its neighbour; the name now wraps.
+
+### Verified (no defect)
+- 50-order shift: paid totals == payments minus change == every report, zero drift; vouchers gap-free; no negative stock; no orphans; SQLite checks clean.
+- Rage-clicks (3 taps / 100 ms, even with the button's `disabled` stripped) send one request; concurrent checkouts charge once; stored XSS is escaped on every screen.
+- There is no table-transfer feature in the product (pinned by a test).
+
+### Notes
+- `POST /api/upload` has no size limit and does not check file content (extension allow-list only) — not changed.
+
+## 2026-12-02 — Phase 3 printing pipeline QA suite + 3 printer fixes
+
+### Summary
+New `tests/test_03_printer_artifacts.py` (50 tests): station routing (kitchen / bar / counter), delta-only slips, ESC/POS byte validity, offline-printer resilience, event-loop responsiveness. Only the last hardware hop is mocked (`socket.create_connection`, `win32print`); the real builders, Burmese shaper, Pillow rasteriser and ESC/POS generators run. Each test uses its own `tmp_path` SQLite file. Preview PNG + TXT artifacts are decoded from the bytes sent to the mock printer and written to `test_artifacts/receipt_previews/` (git-ignored). Spec: `specs/feature-printer-artifacts-qa/`.
+
+### Fixed (found by the suite)
+- **Event loop frozen by an unplugged printer** — order submit probed each kitchen/bar printer with a blocking TCP connect inside an `async` endpoint; every request and WebSocket stalled for the connect timeout (0.85 s measured with two routes, more on a real LAN). Probes now run in parallel worker threads (`check_routes_health_async`).
+- **Event loop frozen while printing a long receipt** — Burmese shaping + raster encoding ran on the loop (0.47 s for a tall receipt). It now runs in a worker thread, and the GS v 0 band encoder uses `Image.tobytes()` instead of a per-pixel Python loop (byte-identical, verified against the old encoder).
+- **Long lines clipped at the paper edge** — a long Burmese dish name (or name + 7-digit price) was drawn past the right edge and cut off. Lines are now wrapped at syllable / space boundaries with a hanging indent; no Burmese syllable is split and no character is lost.
+
+### Notes
+- No API or schema change.
+- Pinned, not changed: there is no separate "void ticket" (cancelling a line prints nothing); no service-charge concept exists; receipt money has no thousands separators (`1250000.00`).
+
+## 2026-12-02 — Phase 2 frontend click / sync QA suite + 5 UI fixes
+
+### Summary
+New `tests/test_02_ui_click_sync.py` (38 tests, Desktop 1440x900 + Mobile 390x844, real Chromium): clickability + overlay sweep (never `force=True`), dead-button audit after re-render, stuck-disabled recovery (500/400/abort), no-reload reactivity with DB parity, and a two-client WebSocket sync test. Isolated temp SQLite; `win32print` + LAN 9100 mocked in the server launcher; any `console.error` / `pageerror` / asset 4xx-5xx / `NaN` / `undefined` / `[object Object]` / raw i18n key fails the test. Spec: `specs/feature-ui-click-sync-qa/`.
+
+### Fixed (found by the suite)
+- **Raw i18n keys on screen** (`walk_in_takeaway`, `tax`, `total_discount`, `test_print`, …): `t(key, fallback)` now honours the fallback, markup text is kept as the default, 22 missing English entries added.
+- **Menu table unusable on a phone** — sticky Serial/Name/Actions columns covered Stock **Save** and Status; sticky now only from 768 px.
+- **Waiter stock wrong after submit** — the local stock "mirror" double-counted because the server broadcast beats the HTTP response (3 − 2 showed 0 / Out of stock); the server value is used instead.
+- **Stale "Table details" modal** after the bill was paid/voided elsewhere (404 from `active-by-table` was thrown; also removed the console 404 and the false error toast after voiding the last line).
+- **Typed Stock / Serial value lost** when a live re-render hit the Menu table, so Save sent the old number; unsaved edits and focus now survive re-render.
+
+### Notes
+- No backend, schema or API change. Not in the codebase: table transfer.
+- By design (asserted): a waiter has no cancel button on a submitted order.
+
+## 2026-12-02 — Phase 1 backend core QA suite + 3 money/RBAC hardening fixes
+
+### Summary
+New `tests/test_01_backend_core.py` (73 tests): auth/RBAC, order lifecycle + snapshot integrity, paid-order lock, money precision, stock. Every test runs on its own `tmp_path` SQLite file; `win32print` and LAN (port 9100) printing are mocked; a module guard asserts no repo `.db` file changes. Spec: `specs/feature-backend-core-qa/`.
+
+### Fixed (found by the suite)
+- **Paid-order lock hole** — `PUT /api/orders/{id}/status` could re-open or void a **paid** bill (lines were stamped cancelled). Now `400` for any status change on a `paid`/`completed`/`cancelled` order.
+- **Settlement back door** — a **waiter** could mark any order `paid` through the same endpoint (no money, no voucher). `paid` is now refused (`400`, use checkout) and `completed` needs a checkout role (waiter `403`).
+- **> 100 % checkout discount** — `discount_type=percentage` with `discount_value=150` paid the bill at 0. Now `422` (schema validator, same rule as menu items).
+
+### Notes
+- Pinned, not changed: cancel after submit does **not** restock (`feature-menu-stock` non-goal); `promoted-by-waiter` / `by-order-staff` stay waiter self-only (`feature-waiter-incentives`).
+- Not in the codebase: logout endpoint, table transfer/merge-tables endpoint, service charge, append-to-open **dine-in** order.
+
+## 2026-12-02 — Cashier + Account can review Order / Voucher / Cancelled history; filter per cashier
+
+### Summary
+Shop request: cashiers and the accountant must be able to look back at order, voucher and cancelled history, and filter it per cashier. Spec: `specs/feature-history-access/` (decisions D1–D6 recorded there).
+
+### Changed
+- **Roles** — `ORDER_HISTORY_ROLES` = root, admin, cashier, **account**. Cashier may now open **Cancelled** (full + partial) and **Paid + Cancelled** (was 403, admin/root only). Account is read-only and bounded to the existing 90-day lookback on list, vouchers and export (`400` + `ACCOUNT_ACCESS_DENIED_DETAIL` beyond it). Waiter stays `403`.
+- **Per-cashier filter** — `cashier_id` on `GET /api/orders/daily-history`, `/daily-vouchers`, `/daily-history/export`: checkout cashier for paid/vouchers, user who voided a line for cancelled, union for `all`. Applied in SQL so counts, totals and Excel agree.
+- **New** `GET /api/orders/history-cashiers` (+ `HistoryCashierOption` schema) for the dropdown: live cashiers plus anyone who checked out or voided something.
+- **UI** — `/order-history`: Cashier dropdown (orders + vouchers + export, kept across live refresh), Status filter for every role, Account date picker `min`, Account Home → `/account`; "Order History" nav link now also for Account.
+- Docs/specs aligned: `docs/user-roles.md`, `specs/api-reference.md`, `feature-order-cancellation`, `feature-daily-order-history`, `feature-account-reports`.
+
+### Tests
+- `tests/test_history_access.py` (14): cashier sees cancelled/all/export, account within/beyond 90 days (boundary day OK), waiter 403, account cannot cancel, filter for paid/vouchers/cancelled/all/unknown id/discount/export, dropdown contents.
+- `tests/test_history_access_e2e.py` (2, real browser): cashier filters by cashier and loads cancelled without error; account reaches history from its page, filters, is limited to 90 days, Home → `/account`.
+- `tests/test_cancelled_order_history.py` — old "cashier gets 403 on cancelled" assertion replaced (cashier 200, waiter 403).
+- Mutation checks: removing the filter fails 8 tests; removing the account lookback fails 2.
+- `tests/test_cross_feature_regression.py` — same stale cashier-403 assertion updated. `tests/test_integrity.py` — seed paid order now carries `voucher_date` (the daily summary counts by ledger day; the test only passed thanks to rows left by other tests).
+- Full suite: 924 passed.
+
+## 2026-12-02 — Fix: kitchen slip printed the table id instead of the table name
+
+### Summary
+A table named `Office` (the 32nd table, `tables.id = 32`) printed `Table: 32` on the kitchen slip while the cashier receipt correctly printed `Office`. Cause: the slip header used the legacy integer `orders.table_number` (`int(name)` else `tables.id`). Spec: `feature-kitchen-printing` FR-6a / validation section N.
+
+### Changed
+- `routers/orders.py` — new `_table_print_label(table)`; kitchen print meta uses the configured table name (same text as the receipt). `Order.table_number` and the WebSocket payload keep the legacy int (no contract change).
+- `tests/test_kitchen_table_label.py` (5 new): per_item and combined modes with names `Office`, `31A`, `05`, `Table 7`; the exact shop case; id-equals-another-table's-number must not leak; slip header equals the real receipt label.
+- `tests/test_mixed_takeaway_kitchen_slip.py` — loose `or "Table:" in text` assertion tightened (it had masked this bug).
+- Verified: reverting the fix fails 4 of the 5 new tests; full suite 908 passed.
+
+## 2026-12-02 — Menu Management: stacked, full-width tables with one-line row actions
+
+### Summary
+Feedback #90: Categories and Menu Items sat side by side in a narrow page, and each item's Promote / Edit / Disable / Delete buttons wrapped into a tall column, so rows were tall and finding an item took long. Spec: `feature-menu-category-navigation` FR-CN5. Layout only; no API/schema change.
+
+### Changed
+- `counter.html` — Categories section above Menu Items (`#menu-lists-stack`), each full width; the page container (`#counter-container`) drops its `max-w-5xl` cap while the Menu tab is open (`.counter-wide`), other tabs unchanged
+- `counter.js` — `showPanel` toggles `counter-wide`; row actions are `flex-nowrap` with non-shrinking buttons, so every item row is single-line height (Serial + Name stay frozen left, Actions pinned right on narrow screens)
+- Cashier's Menu view gets the full-width table too
+- `tests/test_menu_layout_e2e.py` (2, 1440×900 real browser): categories above items, items ≥ 1000 px and as wide as categories, all four buttons on one y-line, row height ≤ 64 px, narrow layout on other tabs, cashier full width. The old HTML fails it.
+
+## 2026-12-02 — Fix: Admin Dashboard tabs unclickable on devices with stale cached HTML
+
+### Summary
+Reported: Dashboard tabs could not be clicked. Reproduced: a device that kept an **old cached `counter.html`** (without the new `/myanmar-day.js` tag) loaded the **new `counter.js`**, which threw `Cannot read properties of undefined (reading 'todayIso')` at start-up and stopped the whole script, so no tab handler was bound. Current HTML + current JS (also against a copy of the dev database, as admin) was fine. Spec: `feature-live-sync` LS-5. No API/schema change.
+
+### Fixed
+- `counter.js`, `order-history.js`, `account.js` — `ensureHelpers()` fetches a missing/outdated `myanmar-day.js` (and optional `resync.js` / `live-refresh.js`) synchronously instead of crashing.
+- `tests/test_admin_dashboard_tabs_e2e.py` (5): admin main tabs + Dashboard sub-tabs clickable and error-free; old cached HTML without helpers; old `myanmar-day.js` copy; old Order History HTML. Disabling the loader makes 3 of them fail.
+- Ops note: one hard refresh per device still clears the stale HTML itself; the page now works either way.
+
+## 2026-12-02 — Live sync & time correctness (reconnect resync, Dashboard sub-tabs, Myanmar times, fresh JS)
+
+### Summary
+Audit of "time problems" and "screen did not update after an action" found four gaps. Spec: `specs/feature-live-sync/`. No API/schema change.
+
+### Fixed
+- **Times on screen were wrong on non-UTC devices.** The API sends naive UTC (`2026-12-02T03:00:00`); the browser parsed it as device-local time. `myanmarDay.formatDateTime()` now treats it as UTC and shows Myanmar time (UTC+06:30). Used by Order History (Time column + detail modal) and Audit Logs.
+- **Events missed while offline/asleep were lost.** Counter, Waiter and Table Dashboard now resync (tables/orders/takeaways, Waiter menu + categories, Dashboard) after a WebSocket **re-connect** and when the tab becomes visible after ≥ 5 s hidden; a socket that died in the background reconnects immediately (`static/resync.js`, shared). Duplicate sockets are prevented.
+- **Counter Dashboard sub-tabs (History / Reports / Insights / Staff / Incentives) never refreshed.** Paid/cancelled events, Myanmar midnight, focus and resync now mark them stale and reload the open one (inputs kept; Staff/Incentives default dates are applied only on first open). At midnight date inputs still holding the previous default advance; custom ranges stay.
+- **Stale JS after deploys.** HTML/JS/CSS now send `Cache-Control: no-cache` (ETag → 304); without it browsers applied heuristic freshness and shop devices could run old `counter.js`/`waiter.js` for hours or days.
+
+### Tests
+- `tests/test_live_sync_e2e.py` (12): silent-WebSocket mock reproduces missed events — waiter/counter/table-dashboard reconnect resync, foreground resync (and no storm on a short blip), Reports sub-tab live + stale-when-closed, Staff range preserved, midnight date advance, Order History time in UTC / Yangon / New York devices
+- `tests/test_static_cache_headers.py` (4); `tests/test_myanmar_day_js_parity.py` +15 for `formatDateTime`
+- Mutation-checked (no-op resync, no stale-marking, naive-as-local parsing each fail tests); full suite 896 passed
+
 ## 2026-12-02 — Order History and Account auto-refresh on every paid/cancelled update
 
 ### Summary

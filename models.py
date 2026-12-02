@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     JSON,
     String,
+    Text,
 )
 from sqlalchemy.orm import relationship, synonym
 
@@ -283,6 +284,26 @@ class PrintJob(Base):
     printed_at = Column(DateTime, nullable=True)
 
     order = relationship("Order", back_populates="print_jobs")
+
+
+class SubmitRequest(Base):
+    """Remembers a submitted order by the client's retry key (idempotent submit)."""
+
+    __tablename__ = "submit_requests"
+    __table_args__ = (
+        Index("uq_submit_requests_user_key", "user_id", "client_request_id", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    client_request_id = Column(String(64), nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=False, index=True)
+    is_new_order = Column(Boolean, nullable=False, default=True)
+    table_number = Column(Integer, nullable=True)
+    total_amount = Column(Float, nullable=False, default=0.0)
+    message = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
 
 
 class OrderItem(Base):

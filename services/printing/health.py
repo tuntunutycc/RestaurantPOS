@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from dataclasses import dataclass
 
@@ -52,12 +53,12 @@ def probe_tcp(host: str, port: int, *, timeout_seconds: float = PROBE_TIMEOUT_SE
         return False, str(exc) or "Unreachable"
 
 
-def check_route_health(
-    db: Session | None,
-    route: str,
-    *,
-    timeout_seconds: float = PROBE_TIMEOUT_SECONDS,
-) -> RouteHealth:
+def _plan_route_probe(db: Session | None, route: str) -> RouteHealth | PrinterEndpoint:
+    """Resolve what to probe for ``route`` using the DB only (no network I/O).
+
+    Returns a final ``RouteHealth`` when no probe is needed (file backend / no
+    host), otherwise the LAN endpoint to open a TCP connection to.
+    """
     config = load_printer_config(db)
     if config.backend == "file":
         return RouteHealth(
@@ -100,7 +101,12 @@ def check_route_health(
             port=None,
             message="No LAN host configured",
         )
+    return endpoint
 
+
+def _probed_route_health(
+    route: str, endpoint: PrinterEndpoint, *, timeout_seconds: float
+) -> RouteHealth:
     ok, detail = probe_tcp(endpoint.host, endpoint.port, timeout_seconds=timeout_seconds)
     return RouteHealth(
         route=route,
@@ -110,6 +116,46 @@ def check_route_health(
         port=endpoint.port,
         message=detail if ok else f"Unreachable: {detail}",
     )
+
+
+def check_route_health(
+    db: Session | None,
+    route: str,
+    *,
+    timeout_seconds: float = PROBE_TIMEOUT_SECONDS,
+) -> RouteHealth:
+    plan = _plan_route_probe(db, route)
+    if isinstance(plan, RouteHealth):
+        return plan
+    return _probed_route_health(route, plan, timeout_seconds=timeout_seconds)
+
+
+async def check_routes_health_async(
+    db: Session | None,
+    routes: list[str] | tuple[str, ...] | set[str],
+    *,
+    timeout_seconds: float = PROBE_TIMEOUT_SECONDS,
+) -> list[RouteHealth]:
+    """Probe several routes without blocking the event loop.
+
+    A powered-off LAN printer makes ``socket.create_connection`` wait for its
+    full timeout. Calling the sync probe from an ``async def`` endpoint froze
+    every WebSocket and request for that long (specs/feature-printer-artifacts-qa).
+    The DB lookups stay on the caller's thread (a ``Session`` is not
+    thread-safe); only the blocking TCP connects run in worker threads, in
+    parallel, so N offline printers cost one timeout, not N.
+    """
+    ordered = sorted(routes)
+    plans = [(route, _plan_route_probe(db, route)) for route in ordered]
+
+    async def _one(route: str, plan: RouteHealth | PrinterEndpoint) -> RouteHealth:
+        if isinstance(plan, RouteHealth):
+            return plan
+        return await asyncio.to_thread(
+            _probed_route_health, route, plan, timeout_seconds=timeout_seconds
+        )
+
+    return list(await asyncio.gather(*(_one(route, plan) for route, plan in plans)))
 
 
 def check_kitchen_printers_health(

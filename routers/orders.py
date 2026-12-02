@@ -23,7 +23,7 @@ from services.order_history import (
 from services.item_names import order_line_display_name
 from services.menu_links import resolve_linked_modifier
 from services.voucher import MAX_VOUCHER_ATTEMPTS, assign_shared_voucher, assign_voucher
-from services.printing.health import check_route_health, warning_for_offline_routes
+from services.printing.health import check_routes_health_async, warning_for_offline_routes
 from services.printing.routes import resolve_printer_route
 from services.printing.print_log import get_print_logger
 from services.printing.settings import load_kitchen_slip_copies, load_kitchen_slip_mode
@@ -42,6 +42,7 @@ from schemas import (
     MAX_MENU_MONEY,
     ActiveTakeawayOrderResponse,
     DailyOrderHistoryLine,
+    HistoryCashierOption,
     DailyOrderHistoryOrder,
     DailyOrderHistoryResponse,
     DailyVoucherHistoryResponse,
@@ -243,6 +244,16 @@ def _table_number_from_table(table: Table) -> int:
         return int(str(table.name_or_number).strip())
     except Exception:
         return int(table.id)
+
+
+def _table_print_label(table: Table) -> str:
+    """Table name exactly as configured (same text the cashier receipt prints).
+
+    ``_table_number_from_table`` falls back to ``table.id`` for non-numeric names, so it
+    must never be printed on a slip: a table called "Office" (id 32) would read "Table 32".
+    """
+    name = str(getattr(table, "name_or_number", "") or "").strip()
+    return name or f"#{table.id}"
 
 
 def _normalize_selected_modifier_dict(raw) -> dict | None:
@@ -1060,6 +1071,24 @@ async def update_order_status(
         raise HTTPException(status_code=404, detail="Order not found")
 
     normalized_status = (body.status or "").strip().lower()
+    current_status = str(getattr(order, "status", "") or "").strip().lower()
+    # FR-QA-1: a settled/voided bill is final (money is already recorded).
+    if current_status in ("paid", "completed", "cancelled") and normalized_status != current_status:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Order is already {current_status}; its status cannot be changed",
+        )
+    # FR-QA-2: this endpoint is not a way around checkout.
+    if normalized_status == "paid":
+        raise HTTPException(
+            status_code=400,
+            detail="Use checkout to pay an order (it records the payment and voucher)",
+        )
+    if normalized_status == "completed" and current_user.role not in CHECKOUT_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Only cashier or admin can complete an order",
+        )
     released_table = None
     if normalized_status == "cancelled":
         _require_order_cancel_role(current_user)
@@ -1215,21 +1244,23 @@ def _build_daily_history_response(
 
 _DISCOUNT_FILTERS = ("all", "order", "item", "any")
 _HISTORY_STATUS_FILTERS = ("paid", "cancelled", "all")
-_HISTORY_CANCELLED_VIEW_ROLES = frozenset({"root", "admin"})
 
 
 def _normalize_history_status(raw: str) -> str:
     return (raw or "paid").strip().lower() or "paid"
 
 
-def _require_history_status_allowed(user: User, status: str) -> None:
-    if status in ("cancelled", "all"):
-        role = str(getattr(user, "role", "") or "").strip().lower()
-        if role not in _HISTORY_CANCELLED_VIEW_ROLES:
-            raise HTTPException(
-                status_code=403,
-                detail="Only admin can view cancelled order history",
-            )
+def _assert_history_day_allowed(user: User, day) -> None:
+    """Account is bounded to the same 90-day lookback as its reports (FR-A3)."""
+    if str(getattr(user, "role", "") or "").strip().lower() != "account":
+        return
+    from services.report_access import (
+        ACCOUNT_ACCESS_DENIED_DETAIL,
+        account_oldest_allowed_start,
+    )
+
+    if day < account_oldest_allowed_start():
+        raise HTTPException(status_code=400, detail=ACCOUNT_ACCESS_DENIED_DETAIL)
 
 
 @router.get("/orders/daily-history", response_model=DailyOrderHistoryResponse)
@@ -1241,12 +1272,16 @@ def list_daily_order_history(
     ),
     status: str = Query(
         "paid",
-        description="paid (default) | cancelled | all — cancelled/all are admin/root only",
+        description="paid (default) | cancelled | all",
+    ),
+    cashier_id: int | None = Query(
+        None,
+        description="Only this cashier: checkout (paid) / voided a line (cancelled)",
     ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
-    """Daily orders for one day (Admin/Cashier). Cancelled list is admin/root only."""
+    """Daily orders for one day (root/admin/cashier/account; account ≤ 90 days)."""
     from services.order_history import query_daily_orders
 
     try:
@@ -1265,9 +1300,9 @@ def list_daily_order_history(
             status_code=422,
             detail="status must be one of: paid, cancelled, all",
         )
-    _require_history_status_allowed(current_user, status_norm)
+    _assert_history_day_allowed(current_user, day)
     orders = query_daily_orders(
-        db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
+        db, day, status=status_norm, discount=normalized, cashier_id=cashier_id  # type: ignore[arg-type]
     )
     return _build_daily_history_response(
         day.isoformat(), orders, list_status=status_norm
@@ -1281,10 +1316,11 @@ def list_daily_voucher_history(
         "all",
         description="Filter: all | order | item | any",
     ),
+    cashier_id: int | None = Query(None, description="Only vouchers this cashier checked out"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
-    """Paid vouchers for one day, grouped by voucher number (Admin/Cashier)."""
+    """Paid vouchers for one day, grouped by voucher number (account ≤ 90 days)."""
     from services.order_history import build_daily_voucher_rows, query_daily_orders
 
     try:
@@ -1297,7 +1333,10 @@ def list_daily_voucher_history(
             status_code=422,
             detail="discount must be one of: all, order, item, any",
         )
-    orders = query_daily_orders(db, day, status="paid", discount=normalized)  # type: ignore[arg-type]
+    _assert_history_day_allowed(current_user, day)
+    orders = query_daily_orders(
+        db, day, status="paid", discount=normalized, cashier_id=cashier_id  # type: ignore[arg-type]
+    )
     rows = build_daily_voucher_rows(orders)
     grand = round(sum(float(r["total_amount"] or 0.0) for r in rows), 2)
     return DailyVoucherHistoryResponse(
@@ -1306,6 +1345,20 @@ def list_daily_voucher_history(
         voucher_count=len(rows),
         grand_total=grand,
     )
+
+
+@router.get("/orders/history-cashiers", response_model=list[HistoryCashierOption])
+def list_history_cashier_options(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
+):
+    """Cashier dropdown for Order / Voucher / Cancelled history."""
+    from services.order_history import list_history_cashiers
+
+    return [
+        HistoryCashierOption(id=int(u.id), username=str(u.username), role=str(u.role))
+        for u in list_history_cashiers(db)
+    ]
 
 
 @router.get("/orders/daily-history/export")
@@ -1317,8 +1370,9 @@ def export_daily_order_history_excel(
     ),
     status: str = Query(
         "paid",
-        description="paid | cancelled | all — cancelled/all admin/root only",
+        description="paid | cancelled | all",
     ),
+    cashier_id: int | None = Query(None, description="Only this cashier (see daily-history)"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(ORDER_HISTORY_ROLES)),
 ):
@@ -1341,9 +1395,9 @@ def export_daily_order_history_excel(
             status_code=422,
             detail="status must be one of: paid, cancelled, all",
         )
-    _require_history_status_allowed(current_user, status_norm)
+    _assert_history_day_allowed(current_user, day)
     orders = query_daily_orders(
-        db, day, status=status_norm, discount=normalized  # type: ignore[arg-type]
+        db, day, status=status_norm, discount=normalized, cashier_id=cashier_id  # type: ignore[arg-type]
     )
     content = build_daily_history_xlsx(
         orders, day, list_status=status_norm  # type: ignore[arg-type]
@@ -1541,6 +1595,22 @@ async def submit_order(
     _ensure_multi_order_table_indexes(db)
     begin_immediate(db)
 
+    # Retry of a submit the server already saved (lost response): answer with the
+    # first result. Checked inside the write lock so two racing retries cannot both pass.
+    from services import submit_idempotency
+
+    replay = submit_idempotency.find_replay(db, current_user.id, body)
+    if replay is not None:
+        db.rollback()
+        return OrderSubmitResponse(
+            id=replay.order_id,
+            table_number=replay.table_number,
+            total_amount=_round_money(replay.total_amount),
+            is_new_order=bool(replay.is_new_order),
+            message=replay.message,
+            warning=None,
+        )
+
     table = None
     table_number = None
     order = None
@@ -1721,6 +1791,23 @@ async def submit_order(
     if table:
         table.status = "occupied"
     stock_payloads = _stock_touch_payloads(stock_touched, stock_flipped)
+    response_message = (
+        (
+            f"New takeaway order created for {order.customer_name or 'Walk-in'}"
+            if is_new_order
+            else f"Items added to takeaway order for {order.customer_name or 'Walk-in'} (batch {new_batch_number})"
+        )
+        if normalized_order_type == "takeaway"
+        else (
+            f"New order created for Table {table.name_or_number}"
+            if is_new_order
+            else f"Items added to Table {table.name_or_number}'s existing order (batch {new_batch_number})"
+        )
+    )
+    # The retry key is saved in the same transaction as the order: both or neither.
+    submit_idempotency.record(
+        db, current_user.id, body, order, is_new_order=is_new_order, message=response_message
+    )
     _commit_order_write(db)
     db.refresh(order)
 
@@ -1728,9 +1815,10 @@ async def submit_order(
     from services.slip_time import format_slip_datetime
 
     print_meta["date"] = format_slip_datetime(order.created_at) or ""
+    # Slip header = the table's configured name (same as the receipt), never its id.
     print_meta["table_number"] = (
-        table_number
-        if table_number is not None
+        _table_print_label(table)
+        if table is not None
         else (order.customer_name or "Takeaway")
     )
 
@@ -1762,7 +1850,8 @@ async def submit_order(
     print_warning: str | None = None
     if print_jobs:
         routes_used = {route for route, _ in print_jobs}
-        health_results = [check_route_health(db, route) for route in routes_used]
+        # TCP probes run in worker threads: an unplugged printer must not freeze the loop.
+        health_results = await check_routes_health_async(db, routes_used)
         print_warning = warning_for_offline_routes(health_results)
 
         try:
@@ -1813,19 +1902,7 @@ async def submit_order(
         table_number=order.table_number,
         total_amount=_round_money(order.total_amount),
         is_new_order=is_new_order,
-        message=(
-            (
-                f"New takeaway order created for {order.customer_name or 'Walk-in'}"
-                if is_new_order
-                else f"Items added to takeaway order for {order.customer_name or 'Walk-in'} (batch {new_batch_number})"
-            )
-            if normalized_order_type == "takeaway"
-            else (
-                f"New order created for Table {table.name_or_number}"
-                if is_new_order
-                else f"Items added to Table {table.name_or_number}'s existing order (batch {new_batch_number})"
-            )
-        ),
+        message=response_message,
         warning=print_warning,
     )
 

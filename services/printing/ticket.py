@@ -303,6 +303,9 @@ def build_escpos_payload(text: str) -> bytes:
 RASTER_BAND_HEIGHT_PX = 256
 
 
+_INVERT_BYTE = bytes(255 - i for i in range(256))
+
+
 def _raster_band_bytes(bw: Image.Image) -> bytes:
     """One GS v 0 band (normal density) from a 1-bit image strip."""
     width, height = bw.size
@@ -312,16 +315,19 @@ def _raster_band_bytes(bw: Image.Image) -> bytes:
     y_l = height % 256
     y_h = height // 256
 
-    pixels = bw.load()
-    raster = bytearray()
-    for y in range(height):
-        for byte_x in range(width_bytes):
-            value = 0
-            for bit in range(8):
-                x = byte_x * 8 + bit
-                if x < width and pixels[x, y] == 0:
-                    value |= 0x80 >> bit
-            raster.append(value)
+    # Pillow packs a "1" image MSB-first with rows padded to whole bytes, which is
+    # exactly the GS v 0 layout, but its set bit is white; ESC/POS wants set = ink.
+    # (The former per-pixel Python loop took ~0.5 s for a tall receipt and froze the
+    # event loop; this is the same bytes, produced in C.)
+    bw = bw.convert("1")
+    raster = bytearray(bw.tobytes().translate(_INVERT_BYTE))
+    pad_bits = width_bytes * 8 - width
+    if pad_bits:
+        # Pillow pads rows with 0 bits; inverting made them ink. Keep padding white.
+        keep = (0xFF << pad_bits) & 0xFF
+        raster[width_bytes - 1 :: width_bytes] = bytes(
+            b & keep for b in raster[width_bytes - 1 :: width_bytes]
+        )
 
     band = bytearray()
     band.extend(b"\x1d\x76\x30\x00")  # GS v 0, normal raster mode

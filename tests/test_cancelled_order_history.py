@@ -76,11 +76,18 @@ def test_cancel_stamps_actor_and_admin_can_list(
     assert row["status"] == "cancelled"
     assert row["items"][0]["cancelled_by_name"] == seed_users["cashier"].username
 
-    cashier_blocked = client.get(
+    # specs/feature-history-access D1: cashier may look back at cancelled history too.
+    cashier_view = client.get(
         "/api/orders/daily-history?date=2026-11-26&status=cancelled",
         headers=auth_headers("cashier"),
     )
-    assert cashier_blocked.status_code == 403, cashier_blocked.text
+    assert cashier_view.status_code == 200, cashier_view.text
+    assert order_id in {o["id"] for o in cashier_view.json()["orders"]}
+    waiter_blocked = client.get(
+        "/api/orders/daily-history?date=2026-11-26&status=cancelled",
+        headers=auth_headers("waiter"),
+    )
+    assert waiter_blocked.status_code == 403, waiter_blocked.text
 
 
 def test_partial_cancel_paid_voucher_appears_in_cancelled_history(

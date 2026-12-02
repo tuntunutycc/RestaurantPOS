@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 
+from services.voucher import voucher_date_for
 from models import Category, MenuItem, Order, OrderItem, Table, Zone
 
 
@@ -37,6 +38,11 @@ def _seed_paid_order_for_table(db_session):
         total_amount=10.50,
         tax_amount=0.50,
         created_at=datetime.utcnow(),
+        # Paid bills are stamped with the Myanmar ledger day at checkout; the daily
+        # summary counts by that, so a realistic seed must carry it (otherwise this
+        # test only passed thanks to rows left behind by other tests).
+        voucher_date=voucher_date_for(),
+        voucher_seq=int(uuid.uuid4().int % 900000) + 100,
     )
     db_session.add(order)
     db_session.flush()

@@ -55,6 +55,15 @@ def _has_network_endpoint(
     return bool(endpoint and (endpoint.host or "").strip())
 
 
+def _render_raster_payload(
+    ticket_text: str, *, paper_width_px: int, font_path: str | None
+):
+    image = render_ticket_image(
+        ticket_text, paper_width_px=paper_width_px, font_path=font_path
+    )
+    return image, build_escpos_raster_payload(image)
+
+
 async def _dispatch_payload(
     *,
     route: str,
@@ -152,12 +161,14 @@ async def _dispatch_payload(
         logger.info("Cashier receipt text archived to file route=%s", route)
 
     if config.render_mode == "image":
-        image = render_ticket_image(
+        # Shaping + rasterising a tall Burmese receipt is CPU-bound (hundreds of ms);
+        # do it off the event loop so WebSockets and other requests keep flowing.
+        image, escpos_payload = await asyncio.to_thread(
+            _render_raster_payload,
             ticket_text,
             paper_width_px=config.paper_width_px,
             font_path=config.font_path,
         )
-        escpos_payload = build_escpos_raster_payload(image)
         logger.info(
             "Print image rendered route=%s size_px=%sx%s payload_bytes=%s",
             route,

@@ -133,13 +133,16 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/active-takeaways` | `list[ActiveTakeawayOrderResponse]` | `order_type=takeaway`, not paid/cancelled |
 | GET | `/api/orders/tables` | `list[OrderResponseDetail]` | All unpaid dine-in orders (multiple Order IDs per table allowed), sorted by table then id. Takeaways are not listed here — use `GET /api/orders/active-takeaways`. |
 | GET | `/api/orders/active-by-table/{table_id}` | `list[OrderResponseDetail]` | All unpaid orders for the table (each dine-in submit = its own Order ID) |
-| GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → **admin/root only** (`403` for cashier). `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). **Partial** orders return **all** lines (kept + voided) on paid/cancelled/all so the voided item is visible; full voids still list cancelled lines only. Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` for paid. |
-| GET | `/api/orders/daily-history/export?date=&discount=&status=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
-| PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy bulk cancel path |
+| GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → every history role (root/admin/cashier/account; waiter `403`). Optional `cashier_id` = checkout cashier (paid) / user who voided a line (cancelled) / either (all). Account: date older than Myanmar today − 89 → `400`. `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). **Partial** orders return **all** lines (kept + voided) on paid/cancelled/all so the voided item is visible; full voids still list cancelled lines only. Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` (root, admin, cashier, account). |
+| GET | `/api/orders/history-cashiers` | `list[HistoryCashierOption]` | Cashier dropdown source: live cashiers + anyone who checked out/voided. `ORDER_HISTORY_ROLES`. |
+| GET | `/api/orders/daily-vouchers?date=&discount=&cashier_id=` | `DailyVoucherHistoryResponse` | Paid vouchers; optional per-cashier filter; account ≤ 90 days. |
+| GET | `/api/orders/daily-history/export?date=&discount=&status=&cashier_id=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
+| — | checkout body rule | `OrderCheckoutRequest` | `discount_type=percentage` with `discount_value > 100` → `422` (FR-QA-3) |
+| PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy path. A `paid`/`completed`/`cancelled` order cannot change status (`400`); `paid` is refused (use checkout, `400`); `completed` needs a checkout role (waiter `403`); `cancelled` needs the cancel permission. See `feature-backend-core-qa` FR-QA-1/2 |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |
 | GET | `/api/orders/{order_id}/details` | `OrderDetailsResponse` | **Full breakdown** + item snapshots |
 | PUT | `/api/orders/{order_id}/items/{item_id}/status` | `OrderDetailsResponse` | `pending`/`cooking`/`served` for POS roles; **`cancelled` requires root/admin/cashier** (waiter `403`). Same body as `GET .../details` |
-| POST | `/api/orders/submit` | `OrderSubmitResponse` | **Primary** submit. Dine-in always creates a **new** Order ID (no append). Takeaway may append when `order_id` is set. Kitchen slips queued (`warning` = printer offline / not queued). Stock gate: tracked item short → `400`. |
+| POST | `/api/orders/submit` | `OrderSubmitResponse` | **Primary** submit. Dine-in always creates a **new** Order ID (no append). Takeaway may append when `order_id` is set. Kitchen slips queued (`warning` = printer offline / not queued). Stock gate: tracked item short → `400`. Optional `client_request_id` (1–64 chars): same key + same payload + same user replays the first result (`200`, same `id`; no new order, kitchen slip, stock use or table change); same key with a different payload → `409`; refused submits do not consume the key (specs/feature-chaos-audit-qa). |
 
 ### Checkout (`CHECKOUT_ROLES`: root, admin, cashier)
 
@@ -275,3 +278,12 @@ Payloads are feature-specific; see individual feature specs.
 | Waiter submit | `POST /api/orders/submit` | `POST /api/orders/` |
 | Price breakdown UI | `GET /api/orders/{id}/details` | Derive from list responses |
 | Item cancel | `PUT .../items/{id}/status` | `POST .../cancel`, `PUT .../status` |
+
+
+## Hostile-input guarantees (specs/feature-chaos-audit-qa)
+
+* A request the server rejects for its *content* answers `4xx` with a JSON body, never `500` and never a traceback / SQL text.
+* JSON bodies containing an unpaired UTF-16 surrogate escape (`"\ud800"`) → `422 Text contains characters that cannot be stored`.
+* A numeric path id longer than 18 digits (cannot exist in SQLite) → `404 Not found`; a number too large for the database in a body / query → `422`.
+* `PUT /menu-items/{id}` with `null` for `track_stock`, `stock_qty` or `sort_order` → `422` (like the other non-nullable columns).
+* The echoed `input` in a `422` body is truncated (2000 chars, 12 nesting levels) so a huge/deep payload cannot break the error reply.

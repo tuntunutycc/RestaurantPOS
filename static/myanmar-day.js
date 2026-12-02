@@ -52,7 +52,36 @@
     return isoOf(d);
   }
 
+  var ZONE_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
+
+  /**
+   * Parse an API timestamp. The server stores/sends *naive UTC* (`2026-12-02T03:00:00`,
+   * no zone). `new Date()` would read that as device-local time, so treat a missing
+   * zone designator as UTC.
+   */
+  function parseServerInstant(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    if (value == null || value === "") return null;
+    var s = String(value).trim().replace(" ", "T");
+    if (!ZONE_RE.test(s)) s += "Z";
+    var d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  /** `YYYY-MM-DD HH:mm:ss` in Myanmar wall-clock time; empty → `—`, unparseable → input. */
+  function formatDateTime(value) {
+    if (value == null || value === "") return "—";
+    var d = parseServerInstant(value);
+    if (!d) return String(value);
+    var m = shifted(d);
+    return (
+      isoOf(m) + " " + pad(m.getUTCHours()) + ":" + pad(m.getUTCMinutes()) + ":" + pad(m.getUTCSeconds())
+    );
+  }
+
   window.myanmarDay = {
+    parseServerInstant: parseServerInstant,
+    formatDateTime: formatDateTime,
     todayIso: todayIso,
     monthIso: monthIso,
     monthStartIso: monthStartIso,

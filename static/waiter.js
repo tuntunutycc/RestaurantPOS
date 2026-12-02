@@ -36,7 +36,7 @@ let takeawayPollTimer = null;
 let submitOrderInFlight = false;
 
 function t(key, fallback) {
-  return window.i18n?.t?.(key) || fallback || key;
+  return window.i18n?.t?.(key, fallback) || fallback || key;
 }
 
 function tableLabel(table) {
@@ -480,7 +480,9 @@ async function fetchJson(url, options = {}) {
     const msg = Array.isArray(data.detail)
       ? data.detail.map((x) => x.msg || x).join(', ')
       : (data.detail || 'Request failed');
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.status = res.status;
+    throw error;
   }
   return data;
 }
@@ -505,6 +507,29 @@ async function fetchActiveOrdersByTable(tableId) {
   const data = await fetchJson(`${API_BASE}/api/orders/active-by-table/${tableId}`);
   if (Array.isArray(data)) return data;
   return data ? [data] : [];
+}
+
+/**
+ * Open orders for a table, or [] when it has none.
+ *
+ * `/orders/active-by-table/{id}` answers 404 once a table is free. The details modal used to
+ * call it right after the bill was paid/cancelled (here or on another device), the 404 threw,
+ * and the modal stayed open showing a bill that no longer exists (stale view, Phase 2 QA).
+ * The table status (always 200) is checked first so the normal "just closed" case produces no
+ * failed request at all; a 404 from a race is still treated as "no open orders".
+ */
+async function fetchOpenOrdersForTable(tableId) {
+  const grid = await fetchTablesStatus();
+  if (Array.isArray(grid)) {
+    const table = grid.flatMap((z) => z.tables || []).find((t) => Number(t.id) === Number(tableId));
+    if (!table || String(table.status || '').toLowerCase() !== 'occupied') return [];
+  }
+  try {
+    return await fetchActiveOrdersByTable(tableId);
+  } catch (err) {
+    if (err && err.status === 404) return [];
+    throw err;
+  }
 }
 
 /** @deprecated Prefer fetchActiveOrdersByTable — newest unpaid order only. */
@@ -618,9 +643,9 @@ function renderMenu() {
     const cardStateClass = available ? 'hover:bg-blue-50' : 'opacity-50 grayscale pointer-events-none';
     const promoBorder = m.is_promoted === true ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200';
     return `
-      <div data-menu-card-id="${m.id}" class="menu-item-card cursor-pointer text-left p-3 bg-white rounded-lg shadow border ${cardStateClass} ${promoBorder}">
+      <div data-menu-card-id="${m.id}" class="menu-item-card min-w-0 cursor-pointer text-left p-3 bg-white rounded-lg shadow border ${cardStateClass} ${promoBorder}">
         <div class="flex items-start justify-between gap-2 mb-1">
-          <span class="font-medium text-slate-800 block leading-snug">${escapeHtml(m.name)}</span>
+          <span class="font-medium text-slate-800 block leading-snug min-w-0 break-words" style="overflow-wrap:anywhere">${escapeHtml(m.name)}</span>
           <button
             type="button"
             data-id="${m.id}"
@@ -1144,6 +1169,25 @@ function displayStockLeft(menuItem) {
 function canAddTrackedQty(menuItem, qtyToAdd = 1) {
   if (!menuItem?.track_stock) return true;
   return displayStockLeft(menuItem) >= Math.max(1, Math.floor(Number(qtyToAdd) || 1));
+}
+
+/** Authoritative stock/availability after a submit (never a local guess). */
+async function syncMenuStockFromServer() {
+  try {
+    const items = await fetchMenuItems();
+    if (!Array.isArray(items)) return;
+    items.forEach((fresh) => {
+      const live = getMenuItemById(fresh.id);
+      if (live) {
+        live.stock_qty = fresh.stock_qty;
+        live.is_available = fresh.is_available;
+        live.track_stock = fresh.track_stock;
+      }
+    });
+    refreshMenuStockDisplay();
+  } catch (err) {
+    console.warn('Stock sync failed', err);
+  }
 }
 
 function refreshMenuStockDisplay() {
@@ -1854,7 +1898,7 @@ function closeDetailsSidebar() {
 
 async function refreshOpenTableDetails() {
   if (tableDetailsTableId) {
-    const orders = await fetchActiveOrdersByTable(tableDetailsTableId);
+    const orders = await fetchOpenOrdersForTable(tableDetailsTableId);
     if (!orders.length) {
       closeDetailsSidebar();
       return;
@@ -2046,7 +2090,7 @@ function renderTableDetailsOrders(orders) {
       try {
         const updatedOrder = await updateOrderItemStatus(orderIdForUpdate, itemId, 'cancelled');
         const tableStillOpen = tableDetailsTableId
-          ? (await fetchActiveOrdersByTable(tableDetailsTableId)).length > 0
+          ? (await fetchOpenOrdersForTable(tableDetailsTableId)).length > 0
           : String(updatedOrder?.status || '').toLowerCase() !== 'cancelled';
         if (!tableStillOpen) {
           closeDetailsSidebar();
@@ -2078,7 +2122,7 @@ function renderTableDetailsItems(orderDetails) {
 
 async function openTableDetailsSidebar(tableId, tableName) {
   const content = document.getElementById('waiter-table-details-content');
-  const orders = await fetchActiveOrdersByTable(tableId);
+  const orders = await fetchOpenOrdersForTable(tableId);
   if (!orders.length) {
     if (content) {
       content.innerHTML = `<p class="text-slate-500">${escapeHtml(t('no_active_order_for_table', 'No active order found for this table.'))}</p>`;
@@ -2175,6 +2219,16 @@ function bindPrinterHealth() {
   setInterval(refreshPrinterHealth, 30000);
 }
 
+// One retry key per distinct cart. If the response of a submit is lost (Wi-Fi drop) and the
+// waiter taps Submit again, the same key makes the server return the first order instead of
+// saving a second one. Cleared once a submit succeeds.
+let pendingSubmit = null;
+
+function newClientRequestId() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function bindSubmitOrder() {
   const submitBtn = document.getElementById('submit-order');
 
@@ -2208,22 +2262,25 @@ function bindSubmitOrder() {
     if (activeOrderContext.append_mode && activeOrderContext.source_order_id) {
       payload.order_id = Number(activeOrderContext.source_order_id);
     }
+    const signature = JSON.stringify(payload);
+    if (!pendingSubmit || pendingSubmit.signature !== signature) {
+      pendingSubmit = { signature, key: newClientRequestId() };
+    }
+    payload.client_request_id = pendingSubmit.key;
     submitOrderInFlight = true;
     submitBtn.disabled = true;
     try {
       const data = await submitOrder(payload);
       if (!data) return;
-      // Submit decrements DB stock; mirror locally until WS arrives.
-      items.forEach(({ menu_item_id, quantity }) => {
-        const m = getMenuItemById(menu_item_id);
-        if (!m || m.track_stock !== true) return;
-        m.stock_qty = Math.max(0, serverStockQty(m) - Math.max(1, Math.floor(Number(quantity) || 1)));
-        if (m.stock_qty <= 0) m.is_available = false;
-      });
+      pendingSubmit = null;
+      // The server already decremented stock and broadcast it. That broadcast usually arrives
+      // BEFORE this HTTP response, so decrementing locally again double-counted the order
+      // (stock 3 - 2 ordered showed 0 / "Out of stock"). Never mirror: ask the server instead.
       cart.clear();
       setActiveOrderContext(null);
       renderCart();
       refreshMenuStockDisplay();
+      syncMenuStockFromServer();
       showSuccess(data.message || t('order_submitted', 'Order submitted.'));
       if (data.warning) {
         showWarning(data.warning);
@@ -2380,16 +2437,66 @@ function bindNetworkStatusToasts() {
     showError(t('network_offline', 'Network offline. Check Wi-Fi and try again.'));
   });
   window.addEventListener('online', () => {
+    // A short Wi-Fi blip often leaves the socket open: no `onopen` will ever fire to clear the
+    // "reconnecting" banner. If the socket is still up, the connection is fine again — hide the
+    // banner and reload what may have been missed. (If it is down, resync.js reconnects and
+    // `onopen` clears the banner.)
+    if (waiterWs && waiterWs.readyState === 1) {
+      setWsConnectionBanner(true);
+      waiterResync?.trigger();
+    }
     if (window.toast?.info) {
       window.toast.info(t('network_online', 'Network restored. Reconnecting…'));
     }
   });
 }
 
+let waiterWs = null;
+let waiterResync = null;
+
+// Events broadcast while this phone was offline/asleep are lost — reload tables, takeaways, menu.
+async function resyncWaiterData() {
+  const [items, cats] = await Promise.all([fetchMenuItems(), fetchCategories()]);
+  if (Array.isArray(items)) {
+    menuItems = items;
+    categories = cats || categories;
+    const liveIds = new Set(menuItems.map((m) => Number(m.id)));
+    let changed = false;
+    for (const [key, value] of cart.entries()) {
+      if (!liveIds.has(Number(value?.menu_item?.id))) {
+        cart.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) renderCart();
+    if (activeCategoryId != null && !categories.some((c) => Number(c.id) === Number(activeCategoryId))) {
+      activeCategoryId = null;
+    }
+    renderCategoryTabs();
+    renderMenu();
+  }
+  await Promise.all([refreshTableStatus(), loadTakeawayOrders()]);
+  if (tableDetailsOpen && (tableDetailsTableId || tableDetailsOrderId)) {
+    await refreshOpenTableDetails().catch(() => {});
+  }
+}
+
 function connectWebSocket() {
+  if (waiterWs && waiterWs.readyState <= 1) return; // already CONNECTING / OPEN
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${protocol}//${location.host}/ws`);
-  ws.onopen = () => setWsConnectionBanner(true);
+  waiterWs = ws;
+  if (!waiterResync && window.resync) {
+    waiterResync = window.resync.create({
+      resync: resyncWaiterData,
+      isSocketOpen: () => !!waiterWs && waiterWs.readyState === 1,
+      reconnect: connectWebSocket,
+    });
+  }
+  ws.onopen = () => {
+    setWsConnectionBanner(true);
+    waiterResync?.onSocketOpen();
+  };
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);

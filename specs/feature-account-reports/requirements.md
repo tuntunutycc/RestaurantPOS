@@ -42,6 +42,7 @@ The `account` role may view **store-level** sales analytics within the time cap 
 | Hourly trend | `GET /api/reports/hourly-trend` | ✓ (today only) |
 | Category sales | `GET /api/reports/category-sales` | ✓ (within cap on date params) |
 | Cancellations | `GET /api/reports/cancellations` | ✓ (within cap) |
+| Order / voucher / cancelled history + export (read-only, per-cashier filter) | `GET /api/orders/daily-history`, `/daily-vouchers`, `/daily-history/export`, `/history-cashiers` | ✓ (≤ 90d; `specs/feature-history-access/`) |
 
 **Denied (403):**
 

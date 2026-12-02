@@ -60,7 +60,9 @@ Server resolves route → LAN IP:port and prints one ticket per submitted line i
 On each order submit, print **one kitchen slip per submitted line item** (not one combined slip per route).
 Each slip must include:
 - Route/printer label (for debugging in file mode)
-- Dine-in: table number OR Takeaway: customer header block
+- Dine-in: `Table: <table name>` OR Takeaway: customer header block
+  - **FR-6a (feedback 2026-12-02): the header prints the table's configured name exactly as the cashier receipt does** (`tables.name_or_number`, e.g. `Office`, `31A`, `05`, `T1`). It must never print the internal `tables.id` or a number derived from it. Before this fix a table named `Office` (id 32) printed `Table: 32` on the kitchen slip while the receipt correctly said `Office`.
+  - The integer `orders.table_number` stays a legacy compatibility field (API/WS); it is **not** used for printing.
 - Order ID, timestamp
 - That line only:
   - Quantity × item name (Myanmar/Unicode as stored in menu); if line `is_takeaway`, append ` (ပါဆယ်)` on the same line (see `specs/feature-menu-pricing/` FR-P6)

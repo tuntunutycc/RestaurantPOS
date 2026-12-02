@@ -232,11 +232,17 @@ def test_sold_out_main_blocks_linked_addon_but_cancel_and_voucher_still_work(
     assert paid.status_code == 200, paid.text
     assert any(o["id"] == noodle_order_id for o in paid.json()["orders"])
 
-    cancelled_blocked = client.get(
+    # specs/feature-history-access D1: cashier may browse cancelled history too;
+    # the waiter still may not.
+    cancelled_view = client.get(
         f"/api/orders/daily-history?date={day}&status=cancelled",
         headers=auth_headers("cashier"),
     )
-    assert cancelled_blocked.status_code == 403
+    assert cancelled_view.status_code == 200, cancelled_view.text
+    assert client.get(
+        f"/api/orders/daily-history?date={day}&status=cancelled",
+        headers=auth_headers("waiter"),
+    ).status_code == 403
 
     admin_all = client.get(
         f"/api/orders/daily-history?date={day}&status=all",

@@ -1,5 +1,23 @@
 const API_BASE = '';
 
+// Cached HTML from an older deploy may not load newer helper scripts (or loads an older copy).
+// Fetch what is missing now instead of crashing and leaving every tab dead.
+(function ensureHelpers() {
+  function load(path, present) {
+    if (present()) return;
+    try {
+      const x = new XMLHttpRequest();
+      x.open('GET', path + '?_=' + Date.now(), false);
+      x.send();
+      if (x.status === 200) (0, eval)(x.responseText);
+    } catch (_) {
+      /* offline: fall through, callers are null-safe where optional */
+    }
+  }
+  load('/myanmar-day.js', () => window.myanmarDay && typeof window.myanmarDay.formatDateTime === 'function');
+  load('/resync.js', () => window.resync);
+})();
+
 (function guard() {
   if (!window.auth) return;
   if (!window.auth.requireAuth()) return;
@@ -68,9 +86,13 @@ function showPanel(panel) {
 
   panel.classList.remove('hidden');
   setActiveMainTab(panel);
+  // Menu Management uses the full window width; other tabs keep the narrow layout.
+  document.getElementById('counter-container')?.classList.toggle('counter-wide', panel === panelMenu);
 
   if (panelDashboard && panel === panelDashboard) {
     loadDashboardSummary();
+    // Report sub-tabs load once per visit; refresh the open one so it is never stale.
+    if (activeDashboardTab !== 'overview') refreshActiveDashboardSubTabData();
   } else if (panel === panelCashier) {
     loadUnpaidOrders();
   } else if (panel === panelMenu) {
@@ -137,7 +159,10 @@ function applyDashboardTabState(nextTab) {
     hasLoadedInsightsTab = true;
   }
   if (nextTab === 'staff' && !hasLoadedStaffTab) {
-    setStaffFilterDefaultDate();
+    if (!staffDefaultsApplied) {
+      setStaffFilterDefaultDate();
+      staffDefaultsApplied = true;
+    }
     Promise.allSettled([loadStaffBreakdownCharts()]).then((results) => {
       if (results.some((r) => r.status === 'rejected')) {
         console.error('Staff breakdown loading failed:', results);
@@ -146,7 +171,10 @@ function applyDashboardTabState(nextTab) {
     hasLoadedStaffTab = true;
   }
   if (nextTab === 'incentives' && !hasLoadedIncentivesTab) {
-    setIncentivesDefaultDates();
+    if (!incentivesDefaultsApplied) {
+      setIncentivesDefaultDates();
+      incentivesDefaultsApplied = true;
+    }
     Promise.allSettled([loadPromotedIncentivesReport()]).then((results) => {
       if (results.some((r) => r.status === 'rejected')) {
         console.error('Promoted incentives loading failed:', results);
@@ -476,6 +504,9 @@ let staffWaiterChart = null;
 let hasLoadedStaffTab = false;
 let promotedIncentivesChart = null;
 let hasLoadedIncentivesTab = false;
+// Default date ranges are applied once; later reloads must keep the user's inputs.
+let staffDefaultsApplied = false;
+let incentivesDefaultsApplied = false;
 
 function getCounterUserRole() {
   return String(window.auth?.getUser?.()?.role || '').toLowerCase();
@@ -542,7 +573,7 @@ function applyDashboardRoleVisibility(role) {
 }
 
 function t(key, fallback) {
-  return window.i18n?.t?.(key) || fallback || key;
+  return window.i18n?.t?.(key, fallback) || fallback || key;
 }
 
 /** Chart.js axes: MMK amounts via centralized currency helpers (see static/currency.js). */
@@ -1903,11 +1934,88 @@ async function refreshDashboardOverviewSilently() {
   }
 }
 
+// All report sub-tabs (History / Reports / Insights / Staff / Incentives) load once and used
+// to stay frozen. After a paid/cancelled event, midnight or a resync they are marked stale.
+function markDashboardReportsStale() {
+  hasLoadedSalesHistoryTab = false;
+  hasLoadedSalesReportsTab = false;
+  hasLoadedInsightsTab = false;
+  hasLoadedStaffTab = false;
+  hasLoadedIncentivesTab = false;
+}
+
+// Reload the data of the open sub-tab with the user's current inputs (no default-date reset).
+function refreshActiveDashboardSubTabData() {
+  if (!isDashboardPanelVisible()) return;
+  const settle = (tasks, label) =>
+    Promise.allSettled(tasks).then((results) => {
+      if (results.some((r) => r.status === 'rejected')) console.error(`${label} refresh failed:`, results);
+    });
+  switch (activeDashboardTab) {
+    case 'overview':
+      refreshDashboardOverviewSilently();
+      break;
+    case 'history':
+      document.getElementById('btn-filter-history')?.click();
+      hasLoadedSalesHistoryTab = true;
+      break;
+    case 'reports':
+      loadSalesPeriodReport();
+      hasLoadedSalesReportsTab = true;
+      break;
+    case 'insights':
+      settle([loadCategorySalesChart(), loadCancellationsReport()], 'Insights');
+      hasLoadedInsightsTab = true;
+      break;
+    case 'staff':
+      settle([loadStaffBreakdownCharts()], 'Staff breakdown');
+      hasLoadedStaffTab = true;
+      break;
+    case 'incentives':
+      settle([loadPromotedIncentivesReport()], 'Promoted incentives');
+      hasLoadedIncentivesTab = true;
+      break;
+    default:
+      break;
+  }
+}
+
+// At Myanmar midnight, date inputs still holding the previous default move to the new day.
+// A range the user chose on purpose is left alone.
+function advanceDashboardDefaultsAtMidnight(prevDay, newDay) {
+  const md = window.myanmarDay;
+  const setIfEq = (id, from, to) => {
+    const el = document.getElementById(id);
+    if (el && el.value === from) el.value = to;
+  };
+  ['filter-end-date', 'sales-report-date', 'item-sales-date', 'staff-filter-end-date',
+    'incentives-start-date', 'incentives-end-date'].forEach((id) => setIfEq(id, prevDay, newDay));
+  setIfEq('filter-start-date', md.addDaysIso(prevDay, -29), md.addDaysIso(newDay, -29));
+  const prevMonth = prevDay.slice(0, 7);
+  const newMonth = newDay.slice(0, 7);
+  if (prevMonth !== newMonth) {
+    setIfEq('sales-report-month', prevMonth, newMonth);
+    setIfEq('item-sales-month', prevMonth, newMonth);
+    setIfEq('staff-filter-start-date', prevMonth + '-01', newMonth + '-01');
+  }
+  updateStaffReportPeriodLabel(
+    document.getElementById('staff-filter-start-date')?.value,
+    document.getElementById('staff-filter-end-date')?.value,
+  );
+}
+
+async function refreshDashboardLive() {
+  // Reports may be stale even if the dashboard isn't on screen; they reload when it is opened.
+  markDashboardReportsStale();
+  if (!isDashboardPanelVisible()) return;
+  refreshActiveDashboardSubTabData();
+}
+
 function scheduleDashboardOverviewRefresh(delayMs = 600) {
   if (overviewRefreshTimer) clearTimeout(overviewRefreshTimer);
   overviewRefreshTimer = setTimeout(() => {
     overviewRefreshTimer = null;
-    refreshDashboardOverviewSilently();
+    refreshDashboardLive();
   }, delayMs);
 }
 
@@ -1915,8 +2023,14 @@ function bindDashboardOverviewAutoRefresh() {
   if (window.__posOverviewAutoRefreshBound) return;
   window.__posOverviewAutoRefreshBound = true;
   // Past Myanmar midnight → yesterday's totals must not stay on screen.
+  let lastWatchedDay = myanmarLedgerDayKey();
   setInterval(() => {
-    if (overviewLoadedDayKey && myanmarLedgerDayKey() !== overviewLoadedDayKey) {
+    const today = myanmarLedgerDayKey();
+    if (today !== lastWatchedDay) {
+      advanceDashboardDefaultsAtMidnight(lastWatchedDay, today);
+      lastWatchedDay = today;
+      scheduleDashboardOverviewRefresh(0);
+    } else if (overviewLoadedDayKey && today !== overviewLoadedDayKey) {
       refreshDashboardOverviewSilently();
     }
   }, 30000);
@@ -2656,6 +2770,16 @@ async function reloadCashierTableBill(tableSource) {
     return;
   }
   try {
+    // Ask the table grid first: active-by-table answers 404 for a table that was just paid /
+    // cancelled, which is a failed request (console error) for a perfectly normal event.
+    const grid = await fetchCashierTableGrid();
+    const gridTable = (grid || [])
+      .flatMap((z) => z.tables || [])
+      .find((t) => Number(t.id) === Number(tableSource.id));
+    if (gridTable && String(gridTable.status || '').toLowerCase() !== 'occupied') {
+      clearCheckoutSelection();
+      return;
+    }
     const summaries = await fetchActiveOrdersByTable(tableSource.id);
     if (!summaries.length) {
       clearCheckoutSelection();
@@ -3335,10 +3459,8 @@ function formatAuditAction(action) {
 }
 
 function formatAuditTimestamp(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString();
+  // API timestamps are naive UTC → show Myanmar wall-clock, not device-local time.
+  return window.myanmarDay.formatDateTime(iso);
 }
 
 function summarizeAuditUser(snapshot) {
@@ -4696,6 +4818,18 @@ function renderMenuItems(items) {
   const el = document.getElementById('menu-items-list');
   const isAdminPanel = isMenuAdminPanelRole(getCounterUserRole());
   syncMenuSortButtons();
+  // A live re-render (WebSocket event, tab switch, a second load) used to wipe a value the
+  // user was in the middle of typing into Stock / Serial, so "Save" then sent the OLD value.
+  // Remember unsaved edits (and focus) and put them back after the rows are rebuilt.
+  const pendingEdits = new Map();
+  let focusedKey = null;
+  el.querySelectorAll('[data-stock-qty-input], [data-sort-order-input]').forEach((input) => {
+    const key = input.hasAttribute('data-stock-qty-input')
+      ? `stock:${input.getAttribute('data-stock-qty-input')}`
+      : `sort:${input.getAttribute('data-sort-order-input')}`;
+    if (input.value !== input.getAttribute('data-original-value')) pendingEdits.set(key, input.value);
+    if (document.activeElement === input) focusedKey = key;
+  });
   if (!items.length) {
     el.innerHTML = '<tr><td colspan="11" class="py-3 text-slate-500">No menu items yet.</td></tr>';
     return;
@@ -4723,6 +4857,7 @@ function renderMenuItems(items) {
       const serialCell = isAdminPanel
         ? `<input type="number" min="0" step="1" inputmode="numeric"
               data-sort-order-input="${m.id}"
+              data-original-value="${serialVal}"
               value="${serialVal}"
               class="w-14 px-1.5 py-1 border border-slate-300 rounded text-right text-xs" />`
         : `<span class="text-slate-600">${serialVal}</span>`;
@@ -4730,6 +4865,7 @@ function renderMenuItems(items) {
         ? `<div class="inline-flex items-center gap-1 justify-end" title="${escapeAttr(t('stock_checkout_hint', 'Cart holds stock until you submit. Cancel after submit does not restock.'))}">
             <input type="number" min="0" step="1" inputmode="numeric"
               data-stock-qty-input="${m.id}"
+              data-original-value="${Math.max(0, Math.floor(Number(m.stock_qty) || 0))}"
               value="${Math.max(0, Math.floor(Number(m.stock_qty) || 0))}"
               class="w-16 px-1.5 py-1 border border-slate-300 rounded text-right text-xs" />
             <button type="button" data-save-stock-qty-id="${m.id}"
@@ -4738,13 +4874,13 @@ function renderMenuItems(items) {
         : '<span class="text-slate-400">—</span>';
       const adminActions = `
             <button type="button" data-toggle-promoted-id="${m.id}"
-              class="text-xs text-white px-2 py-1 rounded ${promoBtnClass}">${promoBtnLabel}</button>
+              class="shrink-0 whitespace-nowrap text-xs text-white px-2 py-1 rounded ${promoBtnClass}">${promoBtnLabel}</button>
             <button type="button" data-edit-menu-item-id="${m.id}"
-              class="text-xs text-white px-2 py-1 rounded bg-blue-600 hover:bg-blue-700">Edit</button>
+              class="shrink-0 whitespace-nowrap text-xs text-white px-2 py-1 rounded bg-blue-600 hover:bg-blue-700">Edit</button>
             <button type="button" data-toggle-availability-id="${m.id}"
-              class="text-xs text-white px-2 py-1 rounded ${btnClass}">${btnLabel}</button>
+              class="shrink-0 whitespace-nowrap text-xs text-white px-2 py-1 rounded ${btnClass}">${btnLabel}</button>
             <button type="button" data-delete-menu-item-id="${m.id}"
-              class="text-xs text-white px-2 py-1 rounded bg-slate-700 hover:bg-slate-800">Delete</button>`;
+              class="shrink-0 whitespace-nowrap text-xs text-white px-2 py-1 rounded bg-slate-700 hover:bg-slate-800">Delete</button>`;
       const cashierToggle = `
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
               <span class="text-xs text-slate-600">${available ? 'In Stock' : 'Sold Out'}</span>
@@ -4764,7 +4900,7 @@ function renderMenuItems(items) {
             <div class="shrink-0">${cashierToggle}</div>
           </div>`;
       const actionsInner = isAdminPanel
-        ? `<div class="flex flex-wrap gap-1 justify-end">${adminActions}</div>`
+        ? `<div class="menu-row-actions flex flex-nowrap gap-1 justify-end whitespace-nowrap">${adminActions}</div>`
         : '<span class="text-slate-400 text-xs">—</span>';
       return `
         <tr class="border-b border-slate-100 align-middle" data-menu-category-id="${m.category_id}">
@@ -4785,6 +4921,16 @@ function renderMenuItems(items) {
       `;
     })
     .join('');
+
+  pendingEdits.forEach((value, key) => {
+    const [kind, id] = key.split(':');
+    const input = el.querySelector(kind === 'stock' ? `[data-stock-qty-input="${id}"]` : `[data-sort-order-input="${id}"]`);
+    if (input) input.value = value;
+  });
+  if (focusedKey) {
+    const [kind, id] = focusedKey.split(':');
+    el.querySelector(kind === 'stock' ? `[data-stock-qty-input="${id}"]` : `[data-sort-order-input="${id}"]`)?.focus();
+  }
 
   if (isAdminPanel) {
   el.querySelectorAll('[data-toggle-promoted-id]').forEach((btn) => {
@@ -5866,17 +6012,43 @@ function bindCounterNetworkStatus() {
     }
   });
   window.addEventListener('online', () => {
+    // Socket survived the blip -> `onopen` will not fire again; clear the banner and resync here.
+    if (counterWs && counterWs.readyState === 1) {
+      setCounterWsConnectionBanner(true);
+      counterResync?.trigger();
+    }
     if (window.toast?.info) {
       window.toast.info(t('network_online', 'Network restored. Reconnecting…'));
     }
   });
 }
 
+let counterWs = null;
+let counterResync = null;
+
+// Events broadcast while this device was offline/asleep are lost — reload what the Counter shows.
+async function resyncCounterData() {
+  loadUnpaidOrders();
+  await refreshDashboardLive();
+}
+
 function connectCounterWebSocket() {
+  if (counterWs && counterWs.readyState <= 1) return; // already CONNECTING / OPEN
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${location.host}/ws`;
   const ws = new WebSocket(wsUrl);
-  ws.onopen = () => setCounterWsConnectionBanner(true);
+  counterWs = ws;
+  if (!counterResync && window.resync) {
+    counterResync = window.resync.create({
+      resync: resyncCounterData,
+      isSocketOpen: () => !!counterWs && counterWs.readyState === 1,
+      reconnect: connectCounterWebSocket,
+    });
+  }
+  ws.onopen = () => {
+    setCounterWsConnectionBanner(true);
+    counterResync?.onSocketOpen();
+  };
 
   ws.onmessage = (event) => {
     try {
@@ -5884,8 +6056,9 @@ function connectCounterWebSocket() {
       // A paid / completed bill changes today's overview totals.
       if (
         msg.event === 'order_completed' ||
-        (msg.event === 'order_updated' &&
-          ['paid', 'completed'].includes(String(msg.data?.status || '').toLowerCase()))
+        msg.event === 'order_cancelled' ||
+        ((msg.event === 'order_updated' || msg.event === 'takeaways_updated') &&
+          ['paid', 'completed', 'cancelled'].includes(String(msg.data?.status || '').toLowerCase()))
       ) {
         scheduleDashboardOverviewRefresh();
       }

@@ -1,4 +1,22 @@
 (function () {
+  // Cached HTML from an older deploy may not load newer helper scripts (or loads an older copy).
+  // Fetch what is missing now instead of crashing and leaving every tab dead.
+  (function ensureHelpers() {
+    function load(path, present) {
+      if (present()) return;
+      try {
+        const x = new XMLHttpRequest();
+        x.open('GET', path + '?_=' + Date.now(), false);
+        x.send();
+        if (x.status === 200) (0, eval)(x.responseText);
+      } catch (_) {
+        /* offline: fall through, callers are null-safe where optional */
+      }
+    }
+    load('/myanmar-day.js', () => window.myanmarDay && typeof window.myanmarDay.formatDateTime === 'function');
+    load('/live-refresh.js', () => window.liveRefresh);
+  })();
+
   const API_BASE = '';
   /** @type {Record<number, any>} */
   let ordersById = {};
@@ -12,7 +30,7 @@
   (function guard() {
     if (!window.auth) return;
     if (!window.auth.requireAuth()) return;
-    if (!window.auth.requireRole(['root', 'admin', 'cashier'])) return;
+    if (!window.auth.requireRole(['root', 'admin', 'cashier', 'account'])) return;
     window.auth.renderNav('pos-nav');
     window.auth.consumeUnauthorizedFlag();
   })();
@@ -22,7 +40,8 @@
     if (!btn) return;
     btn.addEventListener('click', () => {
       const role = String(window.auth?.getUser?.()?.role || '').toLowerCase();
-      window.location.href = role === 'cashier' ? '/counter?tab=cashier' : '/counter';
+      window.location.href =
+        role === 'cashier' ? '/counter?tab=cashier' : role === 'account' ? '/account' : '/counter';
     });
   })();
 
@@ -43,10 +62,8 @@
   }
 
   function formatTime(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleString();
+    // API timestamps are naive UTC → show Myanmar wall-clock, not device-local time.
+    return window.myanmarDay.formatDateTime(iso);
   }
 
   function selectedDate() {
@@ -62,10 +79,49 @@
     }
   }
 
+  // Every history role (root/admin/cashier/account) may browse cancelled history
+  // (specs/feature-history-access D1/D2); waiters never reach this page.
   function canViewCancelledHistory() {
-    const role = currentUserRole();
-    return role === 'root' || role === 'admin';
+    return true;
   }
+
+  function selectedCashierId() {
+    const el = document.getElementById('history-cashier-filter');
+    return (el?.value || '').trim();
+  }
+
+  /** Fill the Cashier dropdown; keep the current pick if it still exists. */
+  async function loadCashierOptions() {
+    const el = document.getElementById('history-cashier-filter');
+    if (!el || !window.auth?.getToken?.()) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/orders/history-cashiers`, {
+        headers: { ...window.auth.getAuthHeaders() },
+      });
+      if (!res.ok) return;
+      const rows = await res.json().catch(() => []);
+      if (!Array.isArray(rows)) return;
+      const keep = el.value;
+      el.innerHTML =
+        '<option value="">All cashiers</option>' +
+        rows
+          .map((u) => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.username)}</option>`)
+          .join('');
+      el.value = rows.some((u) => String(u.id) === keep) ? keep : '';
+    } catch (_) {
+      /* dropdown stays as is; history itself still works */
+    }
+  }
+
+  // Account is limited to the last 90 days (same rule as its reports).
+  const ACCOUNT_MAX_DAYS = 90;
+  (function limitAccountDatePicker() {
+    if (currentUserRole() !== 'account') return;
+    const el = document.getElementById('history-date');
+    if (el && window.myanmarDay?.addDaysIso) {
+      el.min = window.myanmarDay.addDaysIso(todayIsoDate(), -(ACCOUNT_MAX_DAYS - 1));
+    }
+  })();
 
   function selectedDiscountFilter() {
     const el = document.getElementById('history-discount-filter');
@@ -109,6 +165,8 @@
     if (status && status !== 'paid') params.set('status', status);
     const discount = selectedDiscountFilter();
     if (discount && discount !== 'all') params.set('discount', discount);
+    const cashier = selectedCashierId();
+    if (cashier) params.set('cashier_id', cashier);
     return params.toString();
   }
 
@@ -514,6 +572,7 @@
       renderFilteredHistory();
     }
   });
+  document.getElementById('history-cashier-filter')?.addEventListener('change', () => loadHistory());
   document.getElementById('history-view-mode')?.addEventListener('change', () => {
     syncHistoryViewChrome();
     loadHistory();
@@ -521,10 +580,13 @@
   syncHistoryViewChrome();
 
   if (window.auth?.getToken?.()) {
-    loadHistory();
+    loadCashierOptions().then(() => loadHistory());
     // FR-H-LIVE: refresh silently on paid/cancelled events, focus, reconnect, Myanmar midnight.
     window.liveRefresh?.start({
-      onRefresh: () => loadHistory({ silent: true }),
+      onRefresh: () => {
+        loadCashierOptions();
+        return loadHistory({ silent: true });
+      },
       onDayRollover: (prevDay, newDay) => {
         // Only follow the day if the picker still shows the previous "today".
         const el = document.getElementById('history-date');

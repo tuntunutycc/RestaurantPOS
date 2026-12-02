@@ -20,7 +20,7 @@ function escapeHtml(text) {
 }
 
 function t(key, fallback) {
-  return window.i18n?.t?.(key) || fallback || key;
+  return window.i18n?.t?.(key, fallback) || fallback || key;
 }
 
 function displayOrderWaiterLine(name) {
@@ -370,9 +370,27 @@ async function refreshGrid() {
   await refreshTakeawayOrders();
 }
 
+let dashboardWs = null;
+let dashboardResync = null;
+
+async function resyncDashboardData() {
+  await refreshGrid();
+  if (selectedOrderId) await renderOrderDetails(selectedOrderId);
+}
+
 function connectWebSocket() {
+  if (dashboardWs && dashboardWs.readyState <= 1) return; // already CONNECTING / OPEN
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  dashboardWs = ws;
+  if (!dashboardResync && window.resync) {
+    dashboardResync = window.resync.create({
+      resync: resyncDashboardData,
+      isSocketOpen: () => !!dashboardWs && dashboardWs.readyState === 1,
+      reconnect: connectWebSocket,
+    });
+  }
+  ws.onopen = () => dashboardResync?.onSocketOpen();
   ws.onmessage = async (event) => {
     try {
       const msg = JSON.parse(event.data);

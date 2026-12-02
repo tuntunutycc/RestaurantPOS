@@ -97,3 +97,13 @@ Validation evidence:
 - [x] Test: raster payload builder returns non-empty bytes.
 - [x] Test: order submit succeeds when renderer raises.
 - [x] Full suite passes: **52 passed** (2026-07-04).
+
+## N. Table label on slips (FR-6a) — `tests/test_kitchen_table_label.py`
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Table named `Office` (id ≠ 32), per-item mode | slip `Table: Office`, never the id |
+| 2 | Non-numeric / zero-padded names (`31A`, `05`, `Table 7`) | printed exactly as named |
+| 3 | Combined mode | same header |
+| 4 | Append-style second submit on another table | its own name |
+| 5 | Slip header == receipt `Table:` label for the same table | equal |

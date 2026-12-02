@@ -42,8 +42,9 @@ CHECKOUT_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
 # Cancel submitted order lines / whole unpaid orders (waiter cannot)
 ORDER_CANCEL_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
 
-# Daily paid-order history list + Excel export (admin floor + cashier)
-ORDER_HISTORY_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER]
+# Order / voucher / cancelled history list + Excel export (read-only).
+# Account is bounded to ACCOUNT_MAX_REPORT_DAYS inside the handlers.
+ORDER_HISTORY_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_CASHIER, ROLE_ACCOUNT]
 
 # Full store reports
 FULL_REPORT_ROLES = [ROLE_ROOT, ROLE_ADMIN, ROLE_ACCOUNT]

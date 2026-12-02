@@ -555,6 +555,9 @@ _MENU_ITEM_NOT_NULLABLE = (
     "category_id",
     "is_available",
     "is_promoted",
+    "track_stock",
+    "stock_qty",
+    "sort_order",
     "modifiers_config",
 )
 
@@ -757,6 +760,9 @@ class OrderSubmitRequest(BaseModel):
     table_id: int | None = None
     order_type: Literal["dine_in", "takeaway"] = "dine_in"
     customer_name: str | None = None
+    # Optional retry key: re-sending the same key + payload (e.g. after a lost
+    # response on flaky Wi-Fi) returns the first result instead of a second order.
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=64)
     items: List[OrderItemCreate]
 
 
@@ -1090,6 +1096,17 @@ class OrderCheckoutRequest(BaseModel):
             return None
         return name[:128]
 
+    @model_validator(mode="after")
+    def percentage_discount_within_100(self):
+        # specs/feature-backend-core-qa FR-QA-3: > 100 % used to pay the bill at 0.
+        if (
+            self.discount_type == "percentage"
+            and self.discount_value is not None
+            and self.discount_value > 100
+        ):
+            raise ValueError("discount_value cannot be more than 100 for a percentage discount")
+        return self
+
     @field_validator("payment_method", mode="before")
     @classmethod
     def normalize_payment_method(cls, v):
@@ -1408,6 +1425,14 @@ class DailyVoucherHistoryResponse(BaseModel):
     vouchers: List[DailyVoucherHistoryRow] = Field(default_factory=list)
     voucher_count: int = 0
     grand_total: float = 0.0
+
+
+class HistoryCashierOption(BaseModel):
+    """One entry of the Order History "Cashier" filter dropdown."""
+
+    id: int
+    username: str
+    role: str
 
 
 class ActiveTakeawayOrderResponse(BaseModel):

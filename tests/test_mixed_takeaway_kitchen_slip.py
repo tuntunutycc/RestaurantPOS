@@ -137,7 +137,7 @@ def test_per_item_slips_mark_only_the_takeaway_lines(client, db_session, auth_he
     # One slip never mixes the table line with a marked line.
     assert MARK not in by_name[dine.name]
     for text in by_name.values():
-        assert f"Table: {table.id}" in text or "Table:" in text  # header stays a table header
+        assert f"Table: {table.name}" in text  # header = configured table name (never the id)
         assert "TAKEAWAY" not in text
 
 

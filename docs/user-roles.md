@@ -22,8 +22,9 @@ Bilingual guide to what each login role can do in the current Restaurant POS.
 | Set stock qty · ကျန် stock သတ်မှတ် | ❌ | ✅ | ✅ | ✅ | ❌ |
 | Turn stock tracking on/off · stock ဖွင့်ပိတ် | ❌ | ❌ | ✅ | ✅ | ❌ |
 | Menu / tables / printers / staff | ❌ | ❌ | ✅ | ✅ | ❌ |
-| Order History (paid) · နေ့စဉ်ဘောက်ချာ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| Cancelled order history (full + partial) · cancel စာရင်း | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Order History (paid) · နေ့စဉ်ဘောက်ချာ | ❌ | ✅ | ✅ | ✅ | ✅ (read-only, 90 days) |
+| Cancelled order history (full + partial) · cancel စာရင်း | ❌ | ✅ | ✅ | ✅ | ✅ (read-only, 90 days) |
+| Voucher history + filter per cashier · cashier အလိုက် စစ် | ❌ | ✅ | ✅ | ✅ | ✅ (90 days) |
 | Full sales reports · အစီရင်ခံစာ | ❌ | limited | ✅ | ✅ | ✅ |
 | Create admin accounts · admin ဖန်တီး | ❌ | ❌ | ❌ | ✅ | ❌ |
 
@@ -94,8 +95,6 @@ Bilingual guide to what each login role can do in the current Restaurant POS.
   Stock tracking **ဖွင့်/ပိတ်** မရ  
 - Create/edit menu prices, categories, tables, printers, staff  
   မီနူးစျေး / စားပွဲ / printer / ဝန်ထမ်း စီမံ မရ  
-- View **Cancelled** order history list (admin/root only)  
-  **Cancelled** order စာရင်း မရ  
 - Full admin sales reports / item-sales admin reports panel  
   Admin အစီရင်ခံစာ အပြည့် မရ  
 
@@ -166,6 +165,8 @@ Everything cashier can do for billing, **plus**:
 
 - View **sales / period reports** (within account lookback limit, e.g. ~90 days)  
   ရောင်းအား / ကာလအစီရင်ခံစာ (ကာလကန့်သတ်ရှိ)  
+- Browse **Order / Voucher / Cancelled** history on `/order-history` (read-only, last 90 days) and filter per cashier  
+  Order / Voucher / Cancelled စာရင်း ကြည့်ခွင့် (ဖတ်ရုံ၊ ၉၀ ရက်) နှင့် cashier အလိုက် filter  
 - Related dashboard report APIs allowed for account role  
   Account အတွက် ခွင့်ပြုထားသော report များ  
 

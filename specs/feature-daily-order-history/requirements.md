@@ -6,12 +6,12 @@ Admin and Cashier need a **day-scoped list of paid orders** with line-item detai
 ## Scope
 - New static page: `/order-history` (aliases: `/admin/sales-history`, `/cashier/history`)
 - API list + Excel download for one calendar day
-- Roles: `root`, `admin`, `cashier`
+- Roles: `root`, `admin`, `cashier`, `account` (account read-only, 90 days) — see `specs/feature-history-access/`
 
 ## Non-goals
 - Aggregated charts (existing Sales Reports)
 - Editing / refunding historical orders
-- Waiter access
+- Waiter access (waiter stays denied)
 
 ## Data rules
 - **Statuses:** `paid`, `completed` only

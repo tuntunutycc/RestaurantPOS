@@ -9,7 +9,7 @@ from typing import Iterable, Literal
 from sqlalchemy import and_, exists, or_
 from sqlalchemy.orm import Session, joinedload
 
-from models import Order, OrderItem
+from models import Order, OrderItem, User
 
 _PAID_STATUSES = ("paid", "completed")
 _CANCELLED_STATUSES = ("cancelled",)
@@ -188,6 +188,7 @@ def query_daily_orders(
     *,
     status: StatusFilter = "paid",
     discount: DiscountFilter = "all",
+    cashier_id: int | None = None,
 ) -> list[Order]:
     start, end = day_bounds(day)
     normalized_status = (status or "paid").strip().lower()
@@ -229,6 +230,24 @@ def query_daily_orders(
             day_filter,
         )
     )
+    if cashier_id is not None:
+        # paid/vouchers -> who checked out; cancelled -> who voided a line;
+        # all -> either (specs/feature-history-access D4).
+        checked_out_by = and_(
+            Order.status.in_(_PAID_STATUSES),
+            Order.checked_out_by_id == int(cashier_id),
+        )
+        cancelled_by = exists().where(
+            OrderItem.order_id == Order.id,
+            OrderItem.item_status == "cancelled",
+            OrderItem.cancelled_by_id == int(cashier_id),
+        )
+        if normalized_status == "cancelled":
+            q = q.filter(cancelled_by)
+        elif normalized_status == "all":
+            q = q.filter(or_(checked_out_by, cancelled_by))
+        else:
+            q = q.filter(checked_out_by)
     # Discount filters only apply to paid/completed bills.
     if normalized_status != "cancelled":
         normalized = (discount or "all").strip().lower()
@@ -390,3 +409,25 @@ def build_daily_history_xlsx(
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def list_history_cashiers(db: Session) -> list[User]:
+    """Dropdown source: live cashiers + anyone who has checked out or cancelled something."""
+    checked_out = db.query(Order.checked_out_by_id).filter(
+        Order.checked_out_by_id.isnot(None)
+    )
+    voided = db.query(OrderItem.cancelled_by_id).filter(
+        OrderItem.cancelled_by_id.isnot(None)
+    )
+    return (
+        db.query(User)
+        .filter(
+            or_(
+                and_(User.role == "cashier", User.is_deleted.is_(False)),
+                User.id.in_(checked_out),
+                User.id.in_(voided),
+            )
+        )
+        .order_by(User.username.asc(), User.id.asc())
+        .all()
+    )

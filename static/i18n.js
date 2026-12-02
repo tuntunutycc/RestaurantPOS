@@ -161,6 +161,30 @@ const translations = {
     receipt_text_too_long: "A line is longer than 32 characters, or there are too many lines.",
     receipt_longest_line: "Longest line",
     receipt_lines: "lines",
+    // Keys the UI already requests via t(key, fallback) / data-i18n but that had no entry,
+    // so the raw key (e.g. "tax", "test_print") was rendered as text (Phase 2 QA).
+    adding_to_takeaway: "Adding to Takeaway",
+    back_to_cashier: "🔙 Back to Cashier",
+    back_to_dashboard: "Dashboard",
+    base: "Base",
+    choose_one: "Choose one",
+    disc: "Disc",
+    network_offline: "Network offline. Check Wi-Fi and try again.",
+    network_online: "Network restored. Reconnecting…",
+    open_orders: "Open orders",
+    printer_online: "Kitchen printers look OK.",
+    printing: "Printing…",
+    select_cashier_printer_first: "Select a cashier printer first.",
+    sold_out: "Sold Out",
+    tap_to_view_order: "Tap to view order",
+    tax: "Tax",
+    test_print: "Test Print",
+    test_print_failed: "Test print failed",
+    test_print_ok: "Test print sent.",
+    total_discount: "Total Discount",
+    walk_in_takeaway: "Walk-in Takeaway",
+    walk_in_takeaway_enabled: "Walk-in takeaway mode enabled.",
+    ws_reconnecting: "Connection lost — reconnecting…",
   },
   my: {
     app_waiter_title: "ဝိတ်တာ POS - အော်ဒါယူမည်",
@@ -330,10 +354,12 @@ const translations = {
 let currentLang = localStorage.getItem("pos_lang") || "en";
 if (!translations[currentLang]) currentLang = "en";
 
-function getTranslation(key) {
+// `fallback` is what the caller wants shown when the key has no entry. Without it the raw
+// key (e.g. "walk_in_takeaway") used to leak into the UI as visible text.
+function getTranslation(key, fallback) {
   if (!key) return "";
   const langMap = translations[currentLang] || translations.en;
-  return langMap[key] ?? translations.en[key] ?? key;
+  return langMap[key] ?? translations.en[key] ?? (fallback != null && fallback !== "" ? fallback : key);
 }
 
 function updateUILanguage() {
@@ -341,7 +367,12 @@ function updateUILanguage() {
   nodes.forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (!key) return;
-    const text = getTranslation(key);
+    // The markup's own text is the fallback for keys with no dictionary entry
+    // (otherwise the raw key would replace a perfectly good label).
+    if (!el.hasAttribute("data-i18n-default")) {
+      el.setAttribute("data-i18n-default", el.hasAttribute("data-i18n-html") ? el.innerHTML : el.innerText);
+    }
+    const text = getTranslation(key, el.getAttribute("data-i18n-default"));
     if (el.hasAttribute("data-i18n-html")) el.innerHTML = text;
     else el.innerText = text;
   });

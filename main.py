@@ -889,6 +889,28 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Restaurant POS API", lifespan=lifespan)
+
+_REVALIDATE_CONTENT_TYPES = ("text/html", "text/css", "application/javascript", "text/javascript")
+
+
+@app.middleware("http")
+async def revalidate_static_assets(request, call_next):
+    """HTML/JS/CSS must be revalidated (ETag → 304) on every load.
+
+    Without a Cache-Control header browsers apply heuristic freshness (a fraction of the
+    file's age), so shop devices could keep running a stale counter.js/waiter.js for
+    hours or days after a deploy. API responses are left untouched.
+    """
+    response = await call_next(request)
+    if (
+        request.method in ("GET", "HEAD")
+        and not request.url.path.startswith("/api/")
+        and "cache-control" not in response.headers
+    ):
+        ctype = response.headers.get("content-type", "").lower()
+        if ctype.startswith(_REVALIDATE_CONTENT_TYPES) or response.status_code == 304:
+            response.headers["Cache-Control"] = "no-cache"
+    return response
 from services import validation_errors  # noqa: E402
 
 validation_errors.install(app)
