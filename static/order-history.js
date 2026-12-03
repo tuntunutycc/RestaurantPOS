@@ -24,6 +24,10 @@
   let loadedOrders = [];
   /** @type {any[]} */
   let loadedVouchers = [];
+  /** Paid order lines for the voucher detail modal. Same date / discount / cashier as the list. */
+  let voucherOrdersCache = { key: '', byId: null };
+  let loadedVoucherQueryKey = '';
+  let detailRequestSeq = 0;
   /** @type {{ order_count?: number, grand_total?: number, voucher_count?: number } | null} */
   let loadedSummary = null;
 
@@ -190,6 +194,7 @@
    */
   async function loadHistory(opts) {
     const silent = !!(opts && opts.silent === true);
+    voucherOrdersCache = { key: '', byId: null };
     const date = selectedDate();
     const mode = selectedViewMode();
     syncHistoryViewChrome();
@@ -202,10 +207,11 @@
       return;
     }
     if (body && !silent) {
-      const cols = mode === 'vouchers' ? 6 : 8;
+      const cols = mode === 'vouchers' ? 7 : 8;
       body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-slate-500 text-center">Loading…</td></tr>`;
     }
     try {
+      const voucherPaidKey = mode === 'vouchers' ? paidHistoryQuery() : '';
       const path =
         mode === 'vouchers'
           ? `/api/orders/daily-vouchers?${historyQuery()}`
@@ -222,19 +228,19 @@
         const msg = data.detail || 'Failed to load order history';
         if (window.toast?.error) window.toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
         if (body) {
-          const cols = mode === 'vouchers' ? 6 : 8;
+          const cols = mode === 'vouchers' ? 7 : 8;
           body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-red-600 text-center">${escapeHtml(String(msg))}</td></tr>`;
         }
         return;
       }
-      if (mode === 'vouchers') renderVoucherHistory(data);
+      if (mode === 'vouchers') renderVoucherHistory(data, voucherPaidKey);
       else renderHistory(data);
     } catch (err) {
       console.error(err);
       if (silent) return;
       if (window.toast?.error) window.toast.error('Failed to load order history');
       if (body) {
-        const cols = mode === 'vouchers' ? 6 : 8;
+        const cols = mode === 'vouchers' ? 7 : 8;
         body.innerHTML = `<tr><td colspan="${cols}" class="px-4 py-6 text-red-600 text-center">Failed to load.</td></tr>`;
       }
     }
@@ -285,9 +291,10 @@
     renderFilteredHistory();
   }
 
-  function renderVoucherHistory(data) {
+  function renderVoucherHistory(data, paidKey) {
     loadedVouchers = Array.isArray(data?.vouchers) ? data.vouchers.slice() : [];
     loadedOrders = [];
+    loadedVoucherQueryKey = paidKey || paidHistoryQuery();
     loadedSummary = {
       voucher_count: data?.voucher_count ?? loadedVouchers.length,
       grand_total: data?.grand_total ?? 0,
@@ -322,11 +329,11 @@
     const body = document.getElementById('history-vouchers-body');
     if (!body) return;
     if (!loadedVouchers.length) {
-      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No vouchers for this day.</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-slate-500 text-center">No vouchers for this day.</td></tr>';
       return;
     }
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-slate-500 text-center">No voucher match.</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-slate-500 text-center">No voucher match.</td></tr>';
       return;
     }
     body.innerHTML = rows
@@ -340,9 +347,20 @@
           <td class="px-4 py-2">${escapeHtml(r.cashier_name || '—')}</td>
           <td class="px-4 py-2">${escapeHtml(r.payment_method || '—')}</td>
           <td class="px-4 py-2 text-right">${escapeHtml(formatMoney(r.total_amount))}</td>
+          <td class="px-4 py-2 text-right">
+            <button type="button" data-view-voucher="${escapeHtml(r.voucher_no || '')}"
+              class="px-3 py-1 text-xs font-medium rounded bg-slate-800 text-white hover:bg-slate-900">
+              View Details
+            </button>
+          </td>
         </tr>`;
       })
       .join('');
+    body.querySelectorAll('[data-view-voucher]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openVoucherDetail(btn.getAttribute('data-view-voucher') || '');
+      });
+    });
   }
 
   function renderFilteredHistory() {
@@ -434,13 +452,38 @@
     return parts.length ? `${label}: ${parts.join(' + ')}` : label;
   }
 
-  function openDetail(orderId) {
-    const order = ordersById[orderId];
-    const modal = document.getElementById('history-detail-modal');
-    const title = document.getElementById('history-detail-title');
-    const body = document.getElementById('history-detail-body');
-    if (!order || !modal || !body) return;
-    if (title) title.textContent = `Order #${order.id}${order.voucher_no ? ` · ${order.voucher_no}` : ''}`;
+  function paidHistoryQuery() {
+    const params = new URLSearchParams();
+    params.set('date', selectedDate());
+    const discount = selectedDiscountFilter();
+    if (discount && discount !== 'all') params.set('discount', discount);
+    const cashier = selectedCashierId();
+    if (cashier) params.set('cashier_id', cashier);
+    return params.toString();
+  }
+
+  async function paidOrdersById() {
+    const key = loadedVoucherQueryKey || paidHistoryQuery();
+    if (voucherOrdersCache.key === key && voucherOrdersCache.byId) return voucherOrdersCache.byId;
+    const res = await fetch(`${API_BASE}/api/orders/daily-history?${key}`, {
+      headers: { ...window.auth.getAuthHeaders() },
+    });
+    if (window.auth?.checkUnauthorized?.(res)) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data.detail || 'Failed to load voucher details';
+      throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
+    const byId = {};
+    (Array.isArray(data.orders) ? data.orders : []).forEach((order) => {
+      byId[Number(order.id)] = order;
+      ordersById[Number(order.id)] = order;
+    });
+    voucherOrdersCache = { key, byId };
+    return byId;
+  }
+
+  function orderDetailHtml(order) {
     const typeLabel = String(order.order_type || '').toLowerCase() === 'takeaway' ? 'Takeaway' : 'Dine-in';
     const meta = [
       `<p><span class="text-slate-500">Order #:</span> ${escapeHtml(order.id)} <span class="text-slate-400">(same as kitchen slip)</span></p>`,
@@ -516,11 +559,70 @@
           .join('')
       : '<p class="text-slate-500">No line items.</p>';
 
-    body.innerHTML = `${meta}<div class="pt-2 space-y-2">${itemsHtml}</div>`;
+    return `${meta}<div class="pt-2 space-y-2">${itemsHtml}</div>`;
+  }
+
+  function showDetail(titleText, html) {
+    const modal = document.getElementById('history-detail-modal');
+    const title = document.getElementById('history-detail-title');
+    const body = document.getElementById('history-detail-body');
+    if (!modal || !body) return;
+    if (title) title.textContent = titleText;
+    body.innerHTML = html;
     modal.classList.remove('hidden');
   }
 
+  function openDetail(orderId) {
+    detailRequestSeq += 1;
+    const order = ordersById[orderId];
+    if (!order) return;
+    showDetail(
+      `Order #${order.id}${order.voucher_no ? ` · ${order.voucher_no}` : ''}`,
+      orderDetailHtml(order)
+    );
+  }
+
+  async function openVoucherDetail(voucherNo) {
+    const row = loadedVouchers.find((r) => String(r.voucher_no || '') === String(voucherNo || ''));
+    if (!row) return;
+    const seq = ++detailRequestSeq;
+    showDetail(row.voucher_no || 'Voucher', '<p class="text-slate-500">Loading…</p>');
+    try {
+      const byId = await paidOrdersById();
+      if (!byId || seq !== detailRequestSeq) return;
+      const orders = (row.order_ids || []).map((id) => byId[Number(id)]).filter(Boolean);
+      if (!orders.length) {
+        showDetail(row.voucher_no || 'Voucher', '<p class="text-slate-500">No line items.</p>');
+        return;
+      }
+      if (orders.length === 1) {
+        const order = orders[0];
+        showDetail(
+          `Order #${order.id}${order.voucher_no ? ` · ${order.voucher_no}` : ''}`,
+          orderDetailHtml(order)
+        );
+        return;
+      }
+      const html = orders
+        .map(
+          (order) => `
+            <section class="border border-slate-200 rounded-md p-3 space-y-2">
+              <h3 class="font-semibold text-slate-800">Order #${escapeHtml(order.id)}</h3>
+              ${orderDetailHtml(order)}
+            </section>`
+        )
+        .join('');
+      showDetail(row.voucher_no || 'Voucher', `<div class="space-y-3">${html}</div>`);
+    } catch (err) {
+      if (seq !== detailRequestSeq) return;
+      console.error(err);
+      showDetail(row.voucher_no || 'Voucher', '<p class="text-red-600">Failed to load voucher details.</p>');
+      if (window.toast?.error) window.toast.error(err.message || 'Failed to load voucher details');
+    }
+  }
+
   function closeDetail() {
+    detailRequestSeq += 1;
     document.getElementById('history-detail-modal')?.classList.add('hidden');
   }
 

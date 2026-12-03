@@ -35,10 +35,37 @@ def _run_sql(bind: Engine | Connection | Session, sql: str) -> None:
         conn.execute(stmt)
 
 
+def _existing_legacy_indexes(bind: Engine | Connection | Session | Any) -> list[str]:
+    """Read-only check for legacy partial UNIQUE indexes (avoids unnecessary DDL locks)."""
+    names_sql = ", ".join(f"'{name}'" for name in LEGACY_ONE_ACTIVE_ORDER_INDEXES)
+    query = text(
+        f"SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ({names_sql})"
+    )
+    try:
+        if isinstance(bind, Session):
+            dialect = bind.get_bind().dialect.name if bind.get_bind() is not None else ""
+            if dialect != "sqlite":
+                return list(LEGACY_ONE_ACTIVE_ORDER_INDEXES)
+            return [row[0] for row in bind.execute(query).fetchall()]
+        if isinstance(bind, Connection):
+            if bind.dialect.name != "sqlite":
+                return list(LEGACY_ONE_ACTIVE_ORDER_INDEXES)
+            return [row[0] for row in bind.execute(query).fetchall()]
+        if getattr(getattr(bind, "dialect", None), "name", None) != "sqlite":
+            return list(LEGACY_ONE_ACTIVE_ORDER_INDEXES)
+        with bind.connect() as conn:
+            return [row[0] for row in conn.execute(query).fetchall()]
+    except Exception:
+        return list(LEGACY_ONE_ACTIVE_ORDER_INDEXES)
+
+
 def drop_legacy_one_active_order_indexes(bind: Engine | Connection | Session | Any) -> list[str]:
     """Drop legacy one-active-order UNIQUE indexes if present. Returns names attempted."""
+    targets = _existing_legacy_indexes(bind)
+    if not targets:
+        return []
     dropped: list[str] = []
-    for name in LEGACY_ONE_ACTIVE_ORDER_INDEXES:
+    for name in targets:
         try:
             _run_sql(bind, f"DROP INDEX IF EXISTS {name}")
             dropped.append(name)

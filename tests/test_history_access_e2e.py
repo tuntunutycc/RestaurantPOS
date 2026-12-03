@@ -108,6 +108,52 @@ def test_cashier_filters_history_per_cashier_and_sees_cancelled(e2e_server, brow
     context.close()
 
 
+def test_voucher_view_details_after_search_filter(e2e_server, browser_module):
+    """Vouchers view keeps View Details after the Order # / voucher search filter."""
+    _checkout_new_bill(e2e_server)
+    context = _login_context(browser_module, e2e_server["base"], {"pin": "2222"}, pin=True)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{e2e_server['base']}/order-history", wait_until="domcontentloaded")
+    page.select_option("#history-view-mode", "vouchers")
+    page.wait_for_selector("#history-vouchers-body [data-view-voucher]", timeout=15000)
+    voucher = page.locator("#history-vouchers-body [data-view-voucher]").first.get_attribute(
+        "data-view-voucher"
+    )
+    assert voucher
+    page.fill("#history-order-search", voucher)
+    page.wait_for_function(
+        "() => document.querySelectorAll('#history-vouchers-body [data-view-voucher]').length === 1"
+    )
+    page.click("#history-vouchers-body [data-view-voucher]")
+    page.wait_for_function(
+        "() => { const b = document.getElementById('history-detail-body');"
+        " const m = document.getElementById('history-detail-modal');"
+        " return m && !m.classList.contains('hidden') && b && !b.innerText.includes('Loading'); }",
+        timeout=10000,
+    )
+    body = page.locator("#history-detail-body").inner_text()
+    assert "Demo Dish" in body
+    assert voucher in page.locator("#history-detail-title").inner_text()
+    # Changing a filter before clicking Load must not break details on the currently loaded list.
+    page.click("#btn-close-history-detail")
+    page.wait_for_selector("#history-detail-modal", state="hidden")
+    page.select_option("#history-discount-filter", "order")
+    page.click("#history-vouchers-body [data-view-voucher]")
+    page.wait_for_function(
+        "() => { const b = document.getElementById('history-detail-body');"
+        " const m = document.getElementById('history-detail-modal');"
+        " return m && !m.classList.contains('hidden') && b && !b.innerText.includes('Loading'); }",
+        timeout=10000,
+    )
+    assert "Demo Dish" in page.locator("#history-detail-body").inner_text()
+    page.click("#btn-close-history-detail")
+    page.wait_for_selector("#history-detail-modal", state="hidden")
+    assert errors == []
+    context.close()
+
+
 def test_account_opens_history_with_90_day_limit(e2e_server, browser_module):
     _ensure_user(e2e_server, CASHIER2["username"], "cashier", CASHIER2["pin"])
     _ensure_user(e2e_server, ACCOUNT["username"], "account", ACCOUNT["pin"])

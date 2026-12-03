@@ -1751,6 +1751,7 @@ class TestStoredXss:
         pay = srv.api("PUT", f"/api/orders/{out['takeaway_id']}/checkout", json={
             "payment_method": "cash", "amount_tendered": 5000, "issue_receipt": False})
         assert pay.status_code == 200, pay.text
+        out["takeaway_voucher"] = pay.json()["voucher_no"]
         return out
 
     @staticmethod
@@ -1850,6 +1851,22 @@ class TestStoredXss:
                 page.goto(f"{srv.base}{path}", wait_until="domcontentloaded")
                 page.wait_for_timeout(1200)
                 self._assert_inert(page, path)
+                if path == "/order-history":
+                    page.select_option("#history-view-mode", "vouchers")
+                    btn = page.locator(
+                        f'#history-vouchers-body [data-view-voucher="{planted["takeaway_voucher"]}"]'
+                    )
+                    btn.wait_for(state="visible", timeout=8000)
+                    click(gate, btn, "voucher view details")
+                    page.wait_for_function(
+                        "() => { const b = document.getElementById('history-detail-body');"
+                        " const m = document.getElementById('history-detail-modal');"
+                        " return m && !m.classList.contains('hidden') && b && !b.innerText.includes('Loading'); }",
+                        timeout=8000,
+                    )
+                    modal_text = page.locator("#history-detail-body").inner_text()
+                    assert "<img src=x" in modal_text or "<svg onload" in modal_text
+                    self._assert_inert(page, "order-history voucher details")
             gate.errors = [e for e in gate.errors if "onerror" not in e]
         finally:
             ctx.close()

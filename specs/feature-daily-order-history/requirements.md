@@ -40,6 +40,7 @@ Excel columns (one row per active order line):
 ## UI
 - Date picker + Load
 - Table: Order #, Voucher, Time, Total Amount, View Details
+- **Vouchers view:** each voucher row has the same View Details button (including after Cashier, Discount, or Order # / voucher search). The modal loads line items from the existing paid `GET /api/orders/daily-history` for the same date, discount and cashier. A voucher that covers more than one Order # (table settle) lists every order in that voucher. No new write API.
 - **Search box:** filter the loaded day list by Order # and/or voucher text (client-side; same day as the date picker). Used to match kitchen slip `Order: #<id>` to the paid invoice.
 - Modal: Order #, voucher, line items, modifiers, takeaway badge, line subtotals
 - Export to Excel button (uses export endpoint with Bearer token)

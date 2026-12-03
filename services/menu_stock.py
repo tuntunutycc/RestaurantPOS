@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from models import MenuItem, Order, OrderItem
@@ -96,18 +97,45 @@ def apply_submit_stock(
 
     touched: list[MenuItem] = []
     flipped: list[MenuItem] = []
-    for mid, qty in needed.items():
+    for mid, qty in sorted(needed.items()):
         item = by_id.get(mid)
         if item is None or not bool(getattr(item, "track_stock", False)):
             continue
         was_available = bool(getattr(item, "is_available", True))
-        item.stock_qty = int(getattr(item, "stock_qty", 0) or 0) - qty
-        if item.stock_qty <= 0:
-            item.stock_qty = 0
-            if was_available:
-                item.is_available = False
-                flipped.append(item)
-        touched.append(item)
+        # Atomic conditional update prevents negative stock even under concurrent writers.
+        res = db.execute(
+            update(MenuItem)
+            .where(
+                MenuItem.id == mid,
+                MenuItem.is_deleted.is_(False),
+                MenuItem.track_stock.is_(True),
+                MenuItem.is_available.is_(True),
+                MenuItem.stock_qty >= qty,
+            )
+            .values(
+                stock_qty=MenuItem.stock_qty - qty,
+                is_available=case(
+                    (MenuItem.stock_qty - qty <= 0, False),
+                    else_=MenuItem.is_available,
+                ),
+            )
+        )
+        if res.rowcount != 1:
+            db.expire(item)
+            refreshed = db.get(MenuItem, mid)
+            have = int(getattr(refreshed, "stock_qty", 0) or 0) if refreshed else 0
+            raise HTTPException(
+                status_code=400,
+                detail=f"Not enough stock to place order: {item.name} (need {qty}, have {have})",
+            )
+        db.expire(item)
+        updated_item = db.get(MenuItem, mid)
+        if updated_item is None:
+            continue
+        if int(getattr(updated_item, "stock_qty", 0) or 0) <= 0 and was_available:
+            if not bool(getattr(updated_item, "is_available", True)):
+                flipped.append(updated_item)
+        touched.append(updated_item)
     db.flush()
     return touched, flipped
 

@@ -156,9 +156,14 @@ async def _dispatch_payload(
     # Windows/LAN also prints (kitchen file backend already writes food/drinks txt).
     cashier_text_archived = False
     if route == CASHIER_PRINTER_ROUTE:
+        if db is not None and db.in_transaction() and not (db.new or db.dirty or db.deleted):
+            db.rollback()
         await asyncio.to_thread(send_file_ticket, config, route, ticket_text)
         cashier_text_archived = True
         logger.info("Cashier receipt text archived to file route=%s", route)
+    elif db is not None and db.in_transaction() and not (db.new or db.dirty or db.deleted):
+        # Release any SQLite read snapshot before entering asyncio.to_thread below.
+        db.rollback()
 
     if config.render_mode == "image":
         # Shaping + rasterising a tall Burmese receipt is CPU-bound (hundreds of ms);

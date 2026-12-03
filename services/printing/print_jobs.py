@@ -377,24 +377,33 @@ async def execute_print_job(db: Session, job_id: int) -> dict[str, Any] | None:
 
     Never raises for a printer failure: that becomes ``print_status='failed'``.
     """
+    from services.sqlite_lock import begin_immediate_async
+
     job = db.get(PrintJob, job_id)
     if job is None or job.print_status != STATUS_PENDING:
         return None
 
+    job_kind = job.kind
+    job_route = job.route
+    job_printer_id = job.printer_id
+    payload = dict(job.payload) if isinstance(job.payload, dict) else {}
+
     error = _skip_reason(db, job)
     ticket: dict[str, Any] | None = None
-    if error is None and job.kind == KIND_KITCHEN:
+    if error is None and job_kind == KIND_KITCHEN:
         # A combined slip is sent without the lines cancelled since submit.
         ticket = _kitchen_ticket_to_send(db, job)
         if ticket is None:
             error = ALL_ITEMS_CANCELLED_MESSAGE
     attempted = error is None
     if attempted:
-        payload = job.payload if isinstance(job.payload, dict) else {}
+        # Do not hold a SQLite WAL read snapshot across async printer I/O.
+        if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+            db.rollback()
         try:
-            if job.kind == KIND_KITCHEN:
+            if job_kind == KIND_KITCHEN:
                 await dispatch_kitchen_ticket(
-                    job.route,
+                    job_route,
                     ticket or {},
                     order_type=payload.get("order_type") or "dine_in",
                     customer_name=payload.get("customer_name"),
@@ -403,36 +412,45 @@ async def execute_print_job(db: Session, job_id: int) -> dict[str, Any] | None:
                 )
             else:
                 await dispatch_cashier_receipt(
-                    **payload, printer_id=job.printer_id, db=db
+                    **payload, printer_id=job_printer_id, db=db
                 )
         except Exception as exc:
             error = str(exc).strip() or exc.__class__.__name__
             # A DB error inside dispatch would leave the session unusable.
             db.rollback()
 
-    job = db.get(PrintJob, job_id)
-    if job is None:
-        return None
-    if attempted:
-        job.attempts = int(job.attempts or 0) + 1
-    if error is None:
-        job.print_status = STATUS_PRINTED
-        job.error_message = None
-        job.printed_at = datetime.utcnow()
-    else:
-        job.print_status = STATUS_FAILED
-        job.error_message = error[:ERROR_MESSAGE_MAX]
-        get_print_logger().error(
-            "Print job failed job_id=%s order_id=%s kind=%s route=%s attempts=%s: %s",
-            job.id,
-            job.order_id,
-            job.kind,
-            job.route,
-            job.attempts,
-            error,
-        )
-    db.commit()
-    return _event_payload(job)
+    if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+        db.rollback()
+    await begin_immediate_async(db)
+    try:
+        job = db.get(PrintJob, job_id)
+        if job is None:
+            db.rollback()
+            return None
+        if attempted:
+            job.attempts = int(job.attempts or 0) + 1
+        if error is None:
+            job.print_status = STATUS_PRINTED
+            job.error_message = None
+            job.printed_at = datetime.utcnow()
+        else:
+            job.print_status = STATUS_FAILED
+            job.error_message = error[:ERROR_MESSAGE_MAX]
+            get_print_logger().error(
+                "Print job failed job_id=%s order_id=%s kind=%s route=%s attempts=%s: %s",
+                job.id,
+                job.order_id,
+                job.kind,
+                job.route,
+                job.attempts,
+                error,
+            )
+        db.commit()
+        return _event_payload(job)
+    except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        raise
 
 
 async def run_print_job(job_id: int, *, db: Session | None = None) -> None:
@@ -477,12 +495,15 @@ async def enqueue_print_jobs(db: Session, job_ids: list[int]) -> None:
         if job is None:
             continue
         queue.submit(print_target_key(db, job), partial(run_print_job, job_id))
+    # End the read snapshot so wait_for_job_terminal sees worker commits cleanly.
+    if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+        db.rollback()
 
 
 # Checkout waits briefly so LAN/Windows refuse can populate ``warning`` without
 # rolling back payment. Kitchen submit does not use this path.
 RECEIPT_WAIT_TIMEOUT_SECONDS = 5.0
-_RECEIPT_WAIT_POLL_SECONDS = 0.05
+_RECEIPT_WAIT_POLL_SECONDS = 0.01
 
 
 async def wait_for_job_terminal(
@@ -494,10 +515,13 @@ async def wait_for_job_terminal(
     """Poll until the job is ``printed``/``failed``, or ``timeout_seconds`` elapses.
 
     Returns the latest row (may still be ``pending`` on timeout), or ``None`` if
-    the id disappeared. Uses ``expire_all`` so a queue worker's commit is visible.
+    the id disappeared. Ends any read transaction between polls so WAL workers'
+    commits become visible immediately.
     """
     deadline = time.monotonic() + max(float(timeout_seconds), 0.0)
     while True:
+        if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+            db.rollback()
         db.expire_all()
         job = db.get(PrintJob, job_id)
         if job is None:
@@ -507,6 +531,8 @@ async def wait_for_job_terminal(
             return job
         if time.monotonic() >= deadline:
             return job
+        if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+            db.rollback()
         await asyncio.sleep(_RECEIPT_WAIT_POLL_SECONDS)
 
 

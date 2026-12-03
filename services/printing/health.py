@@ -147,6 +147,8 @@ async def check_routes_health_async(
     """
     ordered = sorted(routes)
     plans = [(route, _plan_route_probe(db, route)) for route in ordered]
+    if db is not None and db.in_transaction() and not (db.new or db.dirty or db.deleted):
+        db.rollback()
 
     async def _one(route: str, plan: RouteHealth | PrinterEndpoint) -> RouteHealth:
         if isinstance(plan, RouteHealth):

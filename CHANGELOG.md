@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-03 — Phase 5 load, concurrency & SQLite durability hardening
+
+### Summary
+Added Phase 5 load/concurrency verification (`tests/test_05_load_concurrency.py`, spec `specs/feature-load-concurrency-qa/`) against an isolated ephemeral Uvicorn server and fixed three real concurrency/latency bottlenecks uncovered under 20-client rush-hour load and stock contention. No API contract or schema changes.
+
+### Fixed
+- **SQLite `QueuePool` starvation & event-loop `BEGIN IMMEDIATE` deadlock:** File SQLite in `database.py` now uses `NullPool` (setting `PRAGMA busy_timeout=8000` before `PRAGMA journal_mode=WAL` check) so concurrent HTTP requests and background print workers never exhaust a 15-connection pool. Added `begin_immediate_async` in `services/sqlite_lock.py` and immediate rollback guards in `routers/orders.py` (`create_order`, `submit_order`, `checkout_order`, `checkout_orders_by_table`) and `services/printing/print_jobs.py` (`execute_print_job`) so `400/404` rejections (such as stock exhaustion) release write locks immediately and lock retries yield to the event loop instead of blocking it.
+- **Stale WAL snapshot 5 s stall in receipt wait & background print jobs:** `services/printing/print_jobs.py` (`wait_for_job_terminal`, `enqueue_print_jobs`, `execute_print_job`), `services/printing/service.py` (`_dispatch_payload`), and `services/printing/health.py` (`check_routes_health_async`) now release read transactions before `await` / worker sleeps and poll terminal receipt status cleanly at 10 ms instead of re-reading a frozen WAL snapshot for 5 s.
+- **Stalled WebSocket fan-out blocking broadcasts & HTTP:** `websocket_manager.py` (`ConnectionManager.broadcast`) now snapshots targets under `_lock`, broadcasts concurrently with a bounded `0.25 s` per-client timeout, and evicts dead/stalled connections cleanly without stalling healthy screens or order/checkout handlers.
+- **Atomic conditional stock update & DDL skip:** `services/menu_stock.py` (`apply_submit_stock`) now performs a conditional SQL `UPDATE ... WHERE stock_qty >= qty` and `services/schema_repair.py` (`drop_legacy_one_active_order_indexes`) queries `sqlite_master` read-only first before running `DROP INDEX IF EXISTS`.
+
+### Added (tests)
+- `tests/test_05_load_concurrency.py` (5): 20-client rush-hour shift simulation (`15` waiters + `3` cashiers + `2` report pollers), `10`-waiter simultaneous `stock=2` race, `10`-client WebSocket fan-out with mid-burst disconnects and stalled-client eviction, and post-load `PRAGMA integrity_check` / `foreign_key_check` / cent-exact financial reconciliation.
+
+## 2026-12-03 — Voucher history View Details
+
+Daily Order History → View = Vouchers now has the same **View Details** button as the Orders view, including after Cashier, Discount, or Order # / voucher search. The modal uses the existing paid daily-history payload for that day and those filters. A shared table voucher lists every Order # on it. No API or money change.
+
 ## 2026-12-02 — No-printer test round: offline checkout, upgrade, sync, fresh install
 
 ### Summary

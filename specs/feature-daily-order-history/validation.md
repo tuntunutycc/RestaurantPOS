@@ -24,6 +24,7 @@ PYTHONPATH=. pytest tests/test_daily_order_history.py -v
 ## Manual
 - [ ] `/order-history` date picker defaults to today
 - [ ] View Details modal shows modifiers + ပါဆယ် badge
+- [ ] Vouchers view: after a filter, View Details opens the same modal (one section per Order # when the voucher is shared)
 - [ ] Export downloads `.xlsx` that opens in Excel
 
 ## Evidence
