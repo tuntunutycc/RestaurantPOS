@@ -4,6 +4,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
+from pathlib import Path
+
 import jwt
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
@@ -16,7 +18,7 @@ from models import User
 from rbac import ALL_ROLES
 from services.sessions import get_active_session
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 
 # HMAC-SHA256 requires key length >= 32 bytes (RFC 7518). Pad default if needed.
 _raw_key = os.getenv("JWT_SECRET_KEY", "change-me-in-production-use-env-32chars")

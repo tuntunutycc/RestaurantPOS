@@ -252,14 +252,14 @@ def test_checkout_receipt_footer_shows_base_discount_tax_breakdown(
         text = (Path(tmp_path) / "cashier_printer_output.txt").read_text(encoding="utf-8")
         assert "Subtotal:     2100.00" in text
         assert "Discount:    -200.00" in text
-        assert "Tax:          1.80" in text
-        assert "Grand Total:  1901.80" in text
+        assert "Tax:          2.00" in text
+        assert "Grand Total:  1902.00" in text
         assert "+ ပဲကြော်" in text
         assert "100.00" in text
-        # Review #18: item line shows pre-tax amount (1900), not tax-inclusive 1901.80
+        # Review #18: item line shows pre-tax amount (1900), not tax-inclusive 1902.00
         assert "1900.00" in text
         assert "1x " in text and "1900.00" in text
-        assert "    1901.80" not in text
+        assert "    1902.00" not in text
         # Review #24: note on printed receipt
         assert "*** Note: နံနံပင်ရှောင် ***" in text
     finally:

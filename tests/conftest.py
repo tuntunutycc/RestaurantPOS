@@ -46,6 +46,20 @@ from websocket_manager import ConnectionManager
 TEST_DEVICE_ID = "pytest-device"
 
 
+@pytest.fixture(autouse=True)
+def _reset_login_throttle():
+    """Keep login lockout state isolated across individual test functions."""
+    from services.login_throttle import login_throttle
+
+    login_throttle.set_clock(None)
+    login_throttle.clear()
+    try:
+        yield
+    finally:
+        login_throttle.set_clock(None)
+        login_throttle.clear()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _isolate_print_log(tmp_path_factory):
     """Keep test runs out of logs/printing/print.log.

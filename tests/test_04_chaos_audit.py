@@ -62,7 +62,7 @@ D = Decimal
 
 
 def r2(value) -> Decimal:
-    return D(value).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    return D(value).quantize(D("1"), rounding=ROUND_HALF_UP)
 
 
 def cents(value) -> int:
@@ -1069,9 +1069,9 @@ class TestSecurity:
             for body in ({"username": attack, "password": attack, "device_id": "d"},
                          {"username": "admin", "password": attack, "device_id": "d"}):
                 res = rig.client.post("/api/auth/login", json=body)
-                assert res.status_code in (401, 422), (attack, res.status_code, res.text[:100])
+                assert res.status_code in (401, 422, 429), (attack, res.status_code, res.text[:100])
             res = rig.client.post("/api/auth/login-pin", json={"pin_code": attack, "device_id": "d"})
-            assert res.status_code in (401, 422), (attack, res.status_code, res.text[:100])
+            assert res.status_code in (401, 422, 429), (attack, res.status_code, res.text[:100])
         # the users table survived
         assert rig.client.get("/api/admin/users", headers=rig.h("admin")).status_code == 200
 

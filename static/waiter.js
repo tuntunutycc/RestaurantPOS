@@ -143,10 +143,10 @@ function resolveMenuDiscountConfig(menuItem, effectiveBase) {
 }
 
 function computeUnitDiscount(menuItem, isTakeaway = false) {
-  const base = getRawBasePrice(menuItem, isTakeaway);
+  const base = roundMoney(getRawBasePrice(menuItem, isTakeaway));
   const { discountType, discountValue } = resolveMenuDiscountConfig(menuItem, base);
-  if (discountType === 'percentage' && discountValue > 0) return roundMoney(base * (discountValue / 100));
-  if (discountType === 'fixed' && discountValue > 0) return roundMoney(Math.min(discountValue, base));
+  if (discountType === 'percentage' && discountValue > 0) return Math.min(roundMoney((base * discountValue) / 100), base);
+  if (discountType === 'fixed' && discountValue > 0) return Math.min(roundMoney(discountValue), base);
   return 0;
 }
 
@@ -167,33 +167,36 @@ function formatTakeawayOrderLabel(orderId) {
 
 function roundMoney(value) {
   const safe = Number.isFinite(value) ? value : 0;
-  return Math.round(safe * 100) / 100;
+  const normalized = safe < 0
+    ? -Math.round(Number(Math.abs(safe).toFixed(6)))
+    : Math.round(Number(safe.toFixed(6)));
+  return normalized === 0 ? 0 : normalized;
 }
 
 function computeUnitTax(menuItem, isTakeaway = false) {
-  const base = getRawBasePrice(menuItem, isTakeaway);
+  const base = roundMoney(getRawBasePrice(menuItem, isTakeaway));
   const unitDiscount = computeUnitDiscount(menuItem, isTakeaway);
-  const discounted = roundMoney(base - unitDiscount);
+  const discounted = roundMoney(Math.max(base - unitDiscount, 0));
   const taxType = String(menuItem?.tax_type || 'none').toLowerCase();
   const taxValue = toNumber(menuItem?.tax_value, 0);
-  if (taxType === 'percentage' && taxValue > 0) return roundMoney(discounted * (taxValue / 100));
+  if (taxType === 'percentage' && taxValue > 0) return roundMoney((discounted * taxValue) / 100);
   if (taxType === 'fixed' && taxValue > 0) return roundMoney(taxValue);
   return 0;
 }
 
 function computeLineUnitPrice(menuItem, selectedModifiers, isTakeaway = false) {
-  const base = getRawBasePrice(menuItem, isTakeaway);
+  const base = roundMoney(getRawBasePrice(menuItem, isTakeaway));
   const unitDiscount = computeUnitDiscount(menuItem, isTakeaway);
-  const discounted = roundMoney(base - unitDiscount);
+  const discounted = roundMoney(Math.max(base - unitDiscount, 0));
   const unitTax = computeUnitTax(menuItem, isTakeaway);
   return roundMoney(discounted + unitTax + modifiersTotal(selectedModifiers));
 }
 
 function computeLinePricingBreakdown(menuItem, selectedModifiers, isTakeaway = false) {
-  const base = getRawBasePrice(menuItem, isTakeaway);
+  const base = roundMoney(getRawBasePrice(menuItem, isTakeaway));
   const unitDiscount = computeUnitDiscount(menuItem, isTakeaway);
   const unitTax = computeUnitTax(menuItem, isTakeaway);
-  const mods = modifiersTotal(selectedModifiers);
+  const mods = roundMoney(modifiersTotal(selectedModifiers));
   const finalUnit = roundMoney(base - unitDiscount + unitTax + mods);
   return { base, unitDiscount, unitTax, mods, finalUnit };
 }

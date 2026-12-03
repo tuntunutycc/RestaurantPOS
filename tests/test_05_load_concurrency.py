@@ -570,8 +570,10 @@ async def _run_rush_hour_20_concurrent_clients(load_server: LoadServer):
                         "issue_receipt": True,
                     }
                 else:
-                    half = round(total_amt / 2.0, 2)
-                    rest = round(total_amt - half, 2)
+                    from services.money import round_kyat, subtract_kyat
+
+                    half = round_kyat(total_amt / 2.0)
+                    rest = subtract_kyat(total_amt, half, floor_zero=True)
                     payload = {
                         "payment_method": "split",
                         "cash_amount": half,
@@ -583,9 +585,9 @@ async def _run_rush_hour_20_concurrent_clients(load_server: LoadServer):
                         "issue_receipt": True,
                     }
                     if payload["discount_value"]:
-                        new_tot = round(total_amt - 100.0, 2)
-                        half = round(new_tot / 2.0, 2)
-                        rest = round(new_tot - half, 2)
+                        new_tot = subtract_kyat(total_amt, 100.0, floor_zero=True)
+                        half = round_kyat(new_tot / 2.0)
+                        rest = subtract_kyat(new_tot, half, floor_zero=True)
                         payload["cash_amount"] = half
                         payload["kpay_amount"] = rest
                         payload["amount_tendered"] = new_tot

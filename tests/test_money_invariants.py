@@ -55,9 +55,9 @@ def test_submit_order_decimal_total_stable_3_33_times_3(client, db_session, auth
     assert res.status_code == 200, res.text
     body = res.json()
 
-    # 3.33 * 3 must be 9.99 exactly at contract boundary.
-    assert body["total_amount"] == 9.99
-    assert f"{body['total_amount']:.2f}" == "9.99"
+    # Integer Kyat ROUND_HALF_UP: unit 3.33 -> 3; 3 * 3 = 9.0
+    assert body["total_amount"] == 9.0
+    assert f"{body['total_amount']:.2f}" == "9.00"
 
 
 def test_submit_add_on_batches_decimal_total_stable(client, db_session, auth_headers):
@@ -66,14 +66,14 @@ def test_submit_add_on_batches_decimal_total_stable(client, db_session, auth_hea
 
     first = _submit_one_batch(client, headers, table.id, item.id, 3)
     assert first.status_code == 200, first.text
-    assert first.json()["total_amount"] == 9.99
+    assert first.json()["total_amount"] == 9.0
 
     second = _submit_one_batch(client, headers, table.id, item.id, 1)
     assert second.status_code == 200, second.text
-    # Each dine-in submit is its own Order ID (no append); second bill is 3.33.
+    # Each dine-in submit is its own Order ID (no append); second bill rounds to 3.0.
     assert second.json()["id"] != first.json()["id"]
-    assert second.json()["total_amount"] == 3.33
-    assert f"{second.json()['total_amount']:.2f}" == "3.33"
+    assert second.json()["total_amount"] == 3.0
+    assert f"{second.json()['total_amount']:.2f}" == "3.00"
 
 
 def test_checkout_decimal_change_amount_stable(client, db_session, auth_headers):
@@ -84,7 +84,7 @@ def test_checkout_decimal_change_amount_stable(client, db_session, auth_headers)
     submit = _submit_one_batch(client, headers_waiter, table.id, item.id, 3)
     assert submit.status_code == 200, submit.text
     order_id = submit.json()["id"]
-    assert submit.json()["total_amount"] == 9.99
+    assert submit.json()["total_amount"] == 9.0
 
     checkout = client.put(
         f"/api/orders/{order_id}/checkout",
@@ -100,8 +100,8 @@ def test_checkout_decimal_change_amount_stable(client, db_session, auth_headers)
     body = checkout.json()
     # Per-item tax: none configured; grand total equals subtotal.
     assert body["tax_amount"] == 0.00
-    assert body["total_amount"] == 9.99
-    assert body["change_amount"] == 1.01
+    assert body["total_amount"] == 9.0
+    assert body["change_amount"] == 2.0
 
 
 def test_paid_order_item_status_update_preserves_tax_inclusive_total(client, db_session, auth_headers):
@@ -126,7 +126,7 @@ def test_paid_order_item_status_update_preserves_tax_inclusive_total(client, db_
     )
     assert checkout.status_code == 200, checkout.text
     paid_total = float(checkout.json()["total_amount"])
-    assert paid_total == 9.99
+    assert paid_total == 9.0
 
     details = client.get(
         f"/api/orders/{order_id}/details",
@@ -155,7 +155,7 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
     headers_waiter = auth_headers("waiter")
     headers_cashier = auth_headers("cashier")
 
-    # Two lines: 3.33 + 3.33; cancel first → remaining 3.33
+    # Two lines: 3 + 3; cancel first → remaining 3
     submit = client.post(
         "/api/orders/submit",
         headers=headers_waiter,
@@ -200,8 +200,8 @@ def test_checkout_excludes_cancelled_decimal_line_item(client, db_session, auth_
     assert checkout.status_code == 200, checkout.text
     body = checkout.json()
     assert body["tax_amount"] == 0.00
-    assert body["total_amount"] == 3.33
-    assert body["change_amount"] == 1.67
+    assert body["total_amount"] == 3.0
+    assert body["change_amount"] == 2.0
 
 
 def test_checkout_tax_on_net_amount_large_discount_clamps_to_zero(client, db_session, auth_headers):

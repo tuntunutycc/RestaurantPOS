@@ -11,6 +11,7 @@ from database import get_db
 from models import Order, User
 from rbac import ROLE_ACCOUNT, ROLE_ADMIN, ROLE_CASHIER, ROLE_ROOT
 from schemas import PaymentMethodTotalsResponse, SalesBreakdownResponse
+from services.money import add_kyat, round_kyat, subtract_kyat
 from services.payment_totals import cash_part, kpay_part, mmqr_part, mobile_part, summed
 
 router = APIRouter(prefix="/api/analytics")
@@ -51,19 +52,19 @@ def _aggregate_payment_totals(
         q = q.filter(Order.checked_out_by_id == checked_out_by_id)
 
     cash_total, mobile_total, tax_total, grand_total, kpay_total, mmqr_total = q.one()
-    cash = float(cash_total or 0.0)
-    mobile = float(mobile_total or 0.0)
-    tax = float(tax_total or 0.0)
-    grand = float(grand_total or 0.0)
+    cash = round_kyat(cash_total)
+    mobile = round_kyat(mobile_total)
+    tax = round_kyat(tax_total)
+    grand = round_kyat(grand_total)
     return PaymentMethodTotalsResponse(
-        cash=round(cash, 2),
-        kpay=round(float(kpay_total or 0.0), 2),
-        mmqr=round(float(mmqr_total or 0.0), 2),
-        mobile_money=round(mobile, 2),
-        total=round(cash + mobile, 2),
-        subtotal_revenue=round(grand - tax, 2),
-        total_tax=round(tax, 2),
-        grand_total_revenue=round(grand, 2),
+        cash=cash,
+        kpay=round_kyat(kpay_total),
+        mmqr=round_kyat(mmqr_total),
+        mobile_money=mobile,
+        total=add_kyat(cash, mobile),
+        subtotal_revenue=subtract_kyat(grand, tax),
+        total_tax=tax,
+        grand_total_revenue=grand,
     )
 
 

@@ -27,7 +27,7 @@ Frontend:
 ## 3. Deployment & Setup
 
 ### 3.1 Prerequisites
-- Python 3.10+ recommended
+- Python 3.13 recommended (tested on Python 3.13.5)
 - A virtual environment (recommended)
 - A browser (PC/tablet/mobile) for the POS pages
 

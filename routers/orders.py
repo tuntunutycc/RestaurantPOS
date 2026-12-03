@@ -22,6 +22,13 @@ from services.order_history import (
 )
 from services.item_names import order_line_display_name
 from services.menu_links import resolve_linked_modifier
+from services.money import (
+    add_kyat,
+    percent_of_kyat,
+    round_kyat,
+    subtract_kyat,
+    to_decimal,
+)
 from services.voucher import MAX_VOUCHER_ATTEMPTS, assign_shared_voucher, assign_voucher
 from services.printing.health import check_routes_health_async, warning_for_offline_routes
 from services.printing.routes import resolve_printer_route
@@ -132,10 +139,12 @@ def _normalized_item_status_value(item_status) -> str:
 
 
 def _recalculate_order_total_excluding_cancelled(order: Order) -> float:
-    subtotal = sum(
-        float(getattr(oi, "subtotal", 0.0) or 0.0)
-        for oi in (order.order_items or [])
-        if _normalized_item_status_value(getattr(oi, "item_status", None)) != "cancelled"
+    subtotal = add_kyat(
+        *(
+            getattr(oi, "subtotal", 0.0) or 0.0
+            for oi in (order.order_items or [])
+            if _normalized_item_status_value(getattr(oi, "item_status", None)) != "cancelled"
+        )
     )
     discount_type = (getattr(order, "discount_type", None) or "").strip().lower() or None
     discount_value = float(getattr(order, "discount_value", 0.0) or 0.0)
@@ -144,11 +153,11 @@ def _recalculate_order_total_excluding_cancelled(order: Order) -> float:
 
     discount_amount = 0.0
     if discount_type == "percentage" and discount_value > 0:
-        discount_amount = subtotal * (discount_value / 100.0)
+        discount_amount = percent_of_kyat(subtotal, discount_value)
     elif discount_type == "amount" and discount_value > 0:
-        discount_amount = discount_value
+        discount_amount = min(round_kyat(discount_value), subtotal)
 
-    return round(max(subtotal - discount_amount, 0.0), 2)
+    return subtract_kyat(subtotal, discount_amount, floor_zero=True)
 
 
 def _order_has_non_cancelled_items(order: Order) -> bool:
@@ -315,22 +324,19 @@ def _selected_modifiers_total(selected_modifiers: list[dict]) -> float:
     total = 0.0
     for m in selected_modifiers or []:
         try:
-            unit = float(m.get("price") or 0.0)
+            unit = to_decimal(m.get("price") or 0.0)
             qty = int(m.get("quantity") or 1)
             if qty < 1:
                 qty = 1
-            total += unit * qty
+            total = add_kyat(total, unit * qty)
         except Exception:
             continue
-    return total
+    return round_kyat(total)
 
 
 def _round_money(value) -> float:
-    """Normalize money values to 2 decimal places deterministically."""
-    try:
-        return round(float(value or 0.0), 2)
-    except Exception:
-        return 0.0
+    """Normalize computed money values to whole Kyat (1 Kyat, ROUND_HALF_UP)."""
+    return round_kyat(value)
 
 
 def _active_order_items(order: Order) -> list[OrderItem]:
@@ -342,9 +348,7 @@ def _active_order_items(order: Order) -> list[OrderItem]:
 
 
 def _active_lines_subtotal(order: Order) -> float:
-    return _round_money(
-        sum(float(getattr(i, "subtotal", 0.0) or 0.0) for i in _active_order_items(order))
-    )
+    return add_kyat(*(getattr(i, "subtotal", 0.0) or 0.0 for i in _active_order_items(order)))
 
 
 def _receipt_item_dict(oi: OrderItem) -> dict[str, Any]:
@@ -361,7 +365,7 @@ def _receipt_item_dict(oi: OrderItem) -> dict[str, Any]:
         "quantity": qty,
         "subtotal": line_sub,
         "unit_tax_at_sale": unit_tax,
-        "line_amount_pre_tax": _round_money(max(line_sub - (unit_tax * qty), 0.0)),
+        "line_amount_pre_tax": subtract_kyat(line_sub, to_decimal(unit_tax) * qty, floor_zero=True),
         "selected_modifiers": list(getattr(oi, "selected_modifiers", None) or []),
         "is_takeaway": bool(getattr(oi, "is_takeaway", False)),
         "note": (
@@ -381,25 +385,38 @@ def _resolve_checkout_payment(body: OrderCheckoutRequest, final_total: float) ->
     - Otherwise payment_method + amount_tendered: the whole bill is one method.
     """
     final_total = _round_money(final_total)
+    final_total_d = to_decimal(final_total)
     has_explicit_amounts = any(
         value is not None
         for value in (body.cash_amount, body.kpay_amount, body.mmqr_amount)
     )
 
     if has_explicit_amounts:
-        cash_tendered = _round_money(max(float(body.cash_amount or 0.0), 0.0))
-        kpay = _round_money(body.kpay_amount or 0.0)
-        mmqr = _round_money(body.mmqr_amount or 0.0)
-        mobile = _round_money(kpay + mmqr)
-        if mobile > final_total:
+        raw_cash_d = max(to_decimal(body.cash_amount), to_decimal(0))
+        raw_kpay_d = to_decimal(body.kpay_amount)
+        raw_mmqr_d = to_decimal(body.mmqr_amount)
+        raw_mobile_d = raw_kpay_d + raw_mmqr_d
+
+        kpay = _round_money(raw_kpay_d)
+        mmqr = _round_money(raw_mmqr_d)
+        mobile = add_kyat(kpay, mmqr)
+        if raw_mobile_d > final_total_d or to_decimal(mobile) > final_total_d:
             # Never decide which of the two transfers to reduce.
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"KPay + MMQR ({mobile:.2f}) is more than the total ({final_total:.2f})"
+                    f"KPay + MMQR ({float(raw_mobile_d):.2f}) is more than the total ({final_total:.2f})"
                 ),
             )
-        paid_sum = _round_money(cash_tendered + mobile)
+        if (raw_cash_d + raw_mobile_d) < final_total_d:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Payment amounts ({float(raw_cash_d + raw_mobile_d):.2f}) are less than total ({final_total:.2f})"
+                ),
+            )
+        cash_tendered = _round_money(raw_cash_d)
+        paid_sum = add_kyat(cash_tendered, mobile)
         if paid_sum < final_total:
             raise HTTPException(
                 status_code=400,
@@ -407,9 +424,9 @@ def _resolve_checkout_payment(body: OrderCheckoutRequest, final_total: float) ->
                     f"Payment amounts ({paid_sum:.2f}) are less than total ({final_total:.2f})"
                 ),
             )
-        applied_cash = _round_money(final_total - mobile)
+        applied_cash = subtract_kyat(final_total, mobile)
         # Change comes only from excess cash handed over.
-        change = _round_money(cash_tendered - applied_cash)
+        change = subtract_kyat(cash_tendered, applied_cash)
         if change < 0:
             raise HTTPException(
                 status_code=400,
@@ -442,20 +459,21 @@ def _resolve_checkout_payment(body: OrderCheckoutRequest, final_total: float) ->
         )
     if body.amount_tendered is None:
         raise HTTPException(status_code=422, detail="amount_tendered is required")
-    tendered = _round_money(float(body.amount_tendered))
-    if tendered < final_total:
+    raw_tendered_d = to_decimal(body.amount_tendered)
+    if raw_tendered_d < final_total_d:
         raise HTTPException(
             status_code=400,
-            detail=f"Amount tendered ({tendered:.2f}) is less than total ({final_total:.2f})",
+            detail=f"Amount tendered ({float(raw_tendered_d):.2f}) is less than total ({final_total:.2f})",
         )
-    if method != "cash" and tendered > final_total:
+    if method != "cash" and raw_tendered_d > final_total_d:
         # A transfer is an exact amount: there is no change to give back.
         label = "KPay" if method == "kpay" else "MMQR"
         raise HTTPException(
             status_code=400,
-            detail=f"{label} amount ({tendered:.2f}) must equal the total ({final_total:.2f})",
+            detail=f"{label} amount ({float(raw_tendered_d):.2f}) must equal the total ({final_total:.2f})",
         )
-    change = _round_money(tendered - final_total)
+    tendered = _round_money(raw_tendered_d)
+    change = subtract_kyat(tendered, final_total)
     return {
         "payment_method": method,
         "cash_amount": final_total if method == "cash" else 0.0,
@@ -535,9 +553,9 @@ def _calculate_unit_discount_amount(
 ) -> float:
     if discount_type == "percentage" and discount_value > 0:
         # Like a fixed discount, never more than the price itself.
-        return _round_money(min(base_price * (discount_value / 100.0), base_price))
+        return min(percent_of_kyat(base_price, discount_value), _round_money(base_price))
     if discount_type == "fixed" and discount_value > 0:
-        return _round_money(min(discount_value, base_price))
+        return min(_round_money(discount_value), _round_money(base_price))
     return 0.0
 
 
@@ -553,7 +571,7 @@ def _menu_item_tax_config(menu_item: MenuItem) -> tuple[str, float]:
 
 def _calculate_unit_tax_amount(base_price: float, tax_type: str, tax_value: float) -> float:
     if tax_type == "percentage" and tax_value > 0:
-        return _round_money(base_price * (tax_value / 100.0))
+        return percent_of_kyat(base_price, tax_value)
     if tax_type == "fixed" and tax_value > 0:
         return _round_money(tax_value)
     return 0.0
@@ -567,21 +585,15 @@ def _calculate_order_line_pricing(
     selected_modifiers: list[dict],
 ) -> tuple[float, float, float, float]:
     """Return (base_price, unit_discount, unit_tax, line_subtotal) for one order line."""
-    base_price = _resolve_unit_base_price(menu_item, is_takeaway=is_takeaway)
-    disc_type, disc_val = _menu_item_discount_config(menu_item, base_price)
-    unit_discount = _calculate_unit_discount_amount(base_price, disc_type, disc_val)
-    discounted_price = _round_money(base_price - unit_discount)
+    raw_base = _resolve_unit_base_price(menu_item, is_takeaway=is_takeaway)
+    disc_type, disc_val = _menu_item_discount_config(menu_item, raw_base)
     tax_type, tax_value = _menu_item_tax_config(menu_item)
-    unit_tax = _calculate_unit_tax_amount(discounted_price, tax_type, tax_value)
-    modifiers_total = _selected_modifiers_total(selected_modifiers)
-    line_subtotal = _round_money((discounted_price + unit_tax + modifiers_total) * quantity)
-    # Refuse (before anything is saved) a line that cannot be a real amount, e.g. a
-    # price that was stored badly before menu input was validated.
     if (
-        not math.isfinite(line_subtotal)
-        or line_subtotal < 0
-        or not math.isfinite(base_price)
-        or base_price > MAX_MENU_MONEY
+        not math.isfinite(raw_base)
+        or raw_base < 0
+        or raw_base > MAX_MENU_MONEY
+        or (disc_type != "none" and (not math.isfinite(disc_val) or disc_val < 0 or disc_val > MAX_MENU_MONEY))
+        or (tax_type != "none" and (not math.isfinite(tax_value) or tax_value < 0 or tax_value > MAX_MENU_MONEY))
     ):
         raise HTTPException(
             status_code=400,
@@ -590,7 +602,24 @@ def _calculate_order_line_pricing(
                 "Please ask the manager to check the menu."
             ),
         )
-    return _round_money(base_price), unit_discount, unit_tax, line_subtotal
+    base_price = _round_money(raw_base)
+    unit_discount = _calculate_unit_discount_amount(base_price, disc_type, disc_val)
+    discounted_price = subtract_kyat(base_price, unit_discount, floor_zero=True)
+    unit_tax = _calculate_unit_tax_amount(discounted_price, tax_type, tax_value)
+    modifiers_total = _selected_modifiers_total(selected_modifiers)
+    unit_final = add_kyat(discounted_price, unit_tax, modifiers_total)
+    line_subtotal = _round_money(to_decimal(unit_final) * int(quantity))
+    # Refuse (before anything is saved) a line that cannot be a real amount, e.g. a
+    # price that was stored badly before menu input was validated.
+    if not math.isfinite(line_subtotal) or line_subtotal < 0:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"The price of '{menu_item.name}' is not valid, so it cannot be ordered. "
+                "Please ask the manager to check the menu."
+            ),
+        )
+    return base_price, unit_discount, unit_tax, line_subtotal
 
 
 def _order_lines_tax_total(order: Order) -> float:
@@ -598,8 +627,8 @@ def _order_lines_tax_total(order: Order) -> float:
     for oi in order.order_items or []:
         if _normalized_item_status_value(getattr(oi, "item_status", None)) == "cancelled":
             continue
-        unit_tax = float(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
-        total += unit_tax * int(getattr(oi, "quantity", 0) or 0)
+        unit_tax = to_decimal(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
+        total = add_kyat(total, unit_tax * int(getattr(oi, "quantity", 0) or 0))
     return _round_money(total)
 
 
@@ -621,24 +650,26 @@ def _order_price_breakdown(order: Order) -> dict[str, float]:
         if _normalized_item_status_value(getattr(oi, "item_status", None)) == "cancelled":
             continue
         qty = int(getattr(oi, "quantity", 0) or 0)
-        line_subtotal = float(getattr(oi, "subtotal", 0.0) or 0.0)
-        unit_tax = float(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
-        line_tax = unit_tax * qty
+        line_subtotal = _round_money(getattr(oi, "subtotal", 0.0) or 0.0)
+        unit_tax = to_decimal(getattr(oi, "unit_tax_at_sale", 0.0) or 0.0)
+        line_tax = _round_money(unit_tax * qty)
         raw_base = getattr(oi, "unit_price_at_sale", None)
         if raw_base is None:
-            breakdown_subtotal += max(line_subtotal - line_tax, 0.0)
-            breakdown_tax_total += line_tax
-            breakdown_grand_total += line_subtotal
+            breakdown_subtotal = add_kyat(
+                breakdown_subtotal, subtract_kyat(line_subtotal, line_tax, floor_zero=True)
+            )
+            breakdown_tax_total = add_kyat(breakdown_tax_total, line_tax)
+            breakdown_grand_total = add_kyat(breakdown_grand_total, line_subtotal)
             continue
-        base = float(raw_base or 0.0)
-        unit_discount = float(getattr(oi, "unit_discount_at_sale", 0.0) or 0.0)
-        modifiers_total = _selected_modifiers_total(
-            getattr(oi, "selected_modifiers", []) or []
+        base = to_decimal(raw_base or 0.0)
+        unit_discount = to_decimal(getattr(oi, "unit_discount_at_sale", 0.0) or 0.0)
+        modifiers_total = to_decimal(
+            _selected_modifiers_total(getattr(oi, "selected_modifiers", []) or [])
         )
-        breakdown_subtotal += (base + modifiers_total) * qty
-        breakdown_discount_total += unit_discount * qty
-        breakdown_tax_total += line_tax
-        breakdown_grand_total += line_subtotal
+        breakdown_subtotal = add_kyat(breakdown_subtotal, (base + modifiers_total) * qty)
+        breakdown_discount_total = add_kyat(breakdown_discount_total, unit_discount * qty)
+        breakdown_tax_total = add_kyat(breakdown_tax_total, line_tax)
+        breakdown_grand_total = add_kyat(breakdown_grand_total, line_subtotal)
     return {
         "breakdown_subtotal": _round_money(breakdown_subtotal),
         "breakdown_discount_total": _round_money(breakdown_discount_total),
@@ -1089,6 +1120,11 @@ async def update_order_status(
             status_code=400,
             detail="Use checkout to pay an order (it records the payment and voucher)",
         )
+    if normalized_status == "completed" and current_status != "paid":
+        raise HTTPException(
+            status_code=400,
+            detail="Unpaid order cannot be marked completed without full payment; use checkout",
+        )
     if normalized_status == "completed" and current_user.role not in CHECKOUT_ROLES:
         raise HTTPException(
             status_code=403,
@@ -1243,7 +1279,7 @@ def _build_daily_history_response(
         date=day_label,
         orders=payload,
         order_count=len(payload),
-        grand_total=round(grand, 2),
+        grand_total=_round_money(grand),
     )
 
 
@@ -1343,7 +1379,7 @@ def list_daily_voucher_history(
         db, day, status="paid", discount=normalized, cashier_id=cashier_id  # type: ignore[arg-type]
     )
     rows = build_daily_voucher_rows(orders)
-    grand = round(sum(float(r["total_amount"] or 0.0) for r in rows), 2)
+    grand = add_kyat(*(r["total_amount"] or 0.0 for r in rows))
     return DailyVoucherHistoryResponse(
         date=day.isoformat(),
         vouchers=[DailyVoucherHistoryRow(**r) for r in rows],
@@ -1997,13 +2033,12 @@ async def checkout_order(
 
         discount_amount = 0.0
         if normalized_discount_type == "percentage" and discount_value > 0:
-            discount_amount = subtotal * (discount_value / 100.0)
+            discount_amount = percent_of_kyat(subtotal, discount_value)
         elif normalized_discount_type == "amount" and discount_value > 0:
-            discount_amount = discount_value
-        discount_amount = _round_money(discount_amount)
+            discount_amount = min(_round_money(discount_value), subtotal)
 
         tax_amount = _order_lines_tax_total(order)
-        final_total = _round_money(max(subtotal - discount_amount, 0.0))
+        final_total = subtract_kyat(subtotal, discount_amount, floor_zero=True)
 
         payment = _resolve_checkout_payment(body, final_total)
         tendered = payment["amount_tendered"]
@@ -2020,7 +2055,12 @@ async def checkout_order(
         for attempt in range(1, MAX_VOUCHER_ATTEMPTS + 1):
             order.total_amount = _round_money(final_total)
             order.discount_type = normalized_discount_type
-            order.discount_value = _round_money(discount_value) if normalized_discount_type else 0.0
+            if normalized_discount_type == "percentage":
+                order.discount_value = round(discount_value, 2)
+            elif normalized_discount_type == "amount":
+                order.discount_value = _round_money(discount_value)
+            else:
+                order.discount_value = 0.0
             order.payment_method = payment["payment_method"]
             order.cash_amount = payment["cash_amount"]
             order.kpay_amount = payment["kpay_amount"]
@@ -2241,13 +2281,12 @@ async def checkout_orders_by_table(
 
         discount_amount = 0.0
         if normalized_discount_type == "percentage" and discount_value > 0:
-            discount_amount = combined_subtotal * (discount_value / 100.0)
+            discount_amount = percent_of_kyat(combined_subtotal, discount_value)
         elif normalized_discount_type == "amount" and discount_value > 0:
-            discount_amount = discount_value
-        discount_amount = _round_money(discount_amount)
+            discount_amount = min(_round_money(discount_value), combined_subtotal)
 
-        tax_amount = _round_money(sum(_order_lines_tax_total(o) for o in orders))
-        final_total = _round_money(max(combined_subtotal - discount_amount, 0.0))
+        tax_amount = add_kyat(*(_order_lines_tax_total(o) for o in orders))
+        final_total = subtract_kyat(combined_subtotal, discount_amount, floor_zero=True)
         payment = _resolve_checkout_payment(body, final_total)
         tendered = payment["amount_tendered"]
         change = payment["change_amount"]
@@ -2260,10 +2299,14 @@ async def checkout_orders_by_table(
             oid = int(order.id)
             own = own_subtotals[oid]
             if idx == len(orders) - 1:
-                share = remaining_discount
+                share = min(remaining_discount, own)
             elif combined_subtotal > 0:
-                share = _round_money(discount_amount * (own / combined_subtotal))
-                remaining_discount = _round_money(remaining_discount - share)
+                raw_share = round_kyat(
+                    (to_decimal(discount_amount) * to_decimal(own))
+                    / to_decimal(combined_subtotal)
+                )
+                share = min(raw_share, remaining_discount, own)
+                remaining_discount = subtract_kyat(remaining_discount, share, floor_zero=True)
             else:
                 share = 0.0
             allocated[oid] = share
@@ -2276,7 +2319,7 @@ async def checkout_orders_by_table(
                 oid = int(order.id)
                 own = own_subtotals[oid]
                 share = allocated[oid]
-                order.total_amount = _round_money(max(own - share, 0.0))
+                order.total_amount = subtract_kyat(own, share, floor_zero=True)
                 if share > 0:
                     order.discount_type = "amount"
                     order.discount_value = share

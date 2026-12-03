@@ -12,6 +12,7 @@ from __future__ import annotations
 from sqlalchemy import case, func
 
 from models import Order
+from services.money import add_kyat, subtract_kyat
 
 
 def _method():
@@ -61,4 +62,4 @@ def summed(expr):
 
 def mobile_unspecified(mobile: float, kpay: float, mmqr: float) -> float:
     """Mobile money that is neither KPay nor MMQR (sales from before this feature)."""
-    return max(round(float(mobile or 0.0) - float(kpay or 0.0) - float(mmqr or 0.0), 2), 0.0)
+    return subtract_kyat(mobile, add_kyat(kpay, mmqr), floor_zero=True)

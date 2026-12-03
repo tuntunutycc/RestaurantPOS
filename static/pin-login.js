@@ -19,26 +19,26 @@
     });
   }
 
-  function showError() {
+  function showError(message = "Wrong PIN") {
     if (errorEl) {
-      errorEl.textContent = "Wrong PIN";
+      errorEl.textContent = message;
       errorEl.classList.remove("hidden");
     }
     if (dotsEl) dotsEl.classList.add("shake");
     setTimeout(() => {
       if (dotsEl) dotsEl.classList.remove("shake");
     }, 400);
-    if (window.toast && window.toast.error) window.toast.error("Wrong PIN");
+    if (window.toast && window.toast.error) window.toast.error(message);
   }
 
   function hideError() {
     if (errorEl) errorEl.classList.add("hidden");
   }
 
-  function clearPin() {
+  function clearPin(preserveError = false) {
     pin = "";
     updateDots();
-    hideError();
+    if (preserveError !== true) hideError();
   }
 
   function submitPin() {
@@ -55,23 +55,27 @@
     })
       .then((res) => {
         if (res.status === 401) {
-          clearPin();
-          showError();
+          clearPin(true);
+          showError("Wrong PIN");
           return null;
         }
-        if (res.status === 403) {
-          return res.json().then((body) => {
-            clearPin();
-            const msg = body?.detail || "This role must use Password login.";
-            if (errorEl) {
-              errorEl.textContent = msg;
-              errorEl.classList.remove("hidden");
-            }
-            if (window.toast && window.toast.error) window.toast.error(msg);
-            return null;
-          });
+        if (!res.ok) {
+          return res
+            .json()
+            .catch(() => ({}))
+            .then((body) => {
+              clearPin(true);
+              const fallback =
+                res.status === 403
+                  ? "This role must use Password login."
+                  : res.status === 429
+                    ? "Too many failed login attempts. Please wait and try again."
+                    : "Login failed.";
+              const msg = typeof body?.detail === "string" && body.detail ? body.detail : fallback;
+              showError(msg);
+              return null;
+            });
         }
-        if (!res.ok) return res.json().then(() => null);
         return res.json();
       })
       .then((data) => {

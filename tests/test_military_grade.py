@@ -251,7 +251,7 @@ def test_mg_decimal_rounding_stable_333x3(client, db_session, auth_headers, seed
         items=[{"menu_item_id": item.id, "quantity": 3, "selected_modifiers": []}],
     )
     assert sub.status_code == 200, sub.text
-    assert sub.json()["total_amount"] == 9.99
+    assert sub.json()["total_amount"] == 9.0
     oid = sub.json()["id"]
     pay = _checkout(
         client,
@@ -261,8 +261,8 @@ def test_mg_decimal_rounding_stable_333x3(client, db_session, auth_headers, seed
         amount_tendered=11.0,
     )
     assert pay.status_code == 200, pay.text
-    assert pay.json()["total_amount"] == 9.99
-    assert pay.json()["change_amount"] == 1.01
+    assert pay.json()["total_amount"] == 9.0
+    assert pay.json()["change_amount"] == 2.0
 
 
 def test_mg_duplicate_checkout_idempotent_reject(client, db_session, auth_headers, seed_users):

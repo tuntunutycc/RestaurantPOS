@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-03 — Production readiness hardening (B1–B6), integer Kyat rounding, & quick wins
+
+### Summary
+Closed all 6 production-readiness blockers (`B1`–`B6`) from `specs/production-readiness-report-2026-12-03.md`, standardized backend and checkout money math on integer Kyat `ROUND_HALF_UP` rounding (`0.00` reconciliation drift), blocked unpaid `completed` status transitions, and disabled public API docs in production (`specs/feature-prod-readiness-hardening/`).
+
+### Added
+- **B2 — Safe SQLite online backup & restore (`scripts/backup_db.py`):** WAL-safe `sqlite3.Connection.backup()` script with `PRAGMA integrity_check == "ok"` verification, timestamped filenames, configurable `--backup-dir` / `POS_BACKUP_DIR`, automatic pruning of backups older than `--keep-days` / 30 days, and verified `--restore` flow. Added Windows Task Scheduler daily backup setup and restore instructions to `README.md`.
+- **B4 — Login brute-force lockout (`services/login_throttle.py`, `routers/auth.py`, `static/pin-login.js`):** Server-side 5-attempt / 300-second lockout returning `429 Too Many Requests` with `Retry-After` on `/api/auth/login-pin` (per client IP) and `/api/auth/login` (per client IP + normalized username), resetting immediately on valid login or expiry.
+- **Integer Kyat helper (`services/money.py`):** Exact `Decimal` helpers (`round_kyat`, `percent_of_kyat`, `subtract_kyat`, `add_kyat`) avoiding binary float representation drift before `ROUND_HALF_UP`.
+- **Automated tests (`tests/test_prod_readiness_hardening.py`):** 11 tests verifying B2 backup/prune/restore/corrupt-backup rejection, B3 CWD-independent DB path and closed `/setup`, B4 PIN & password `429` lockouts + reset, B6 `PRAGMA synchronous=FULL`, integer Kyat `ROUND_HALF_UP` zero-drift reporting, unpaid `completed` block, and production docs toggle.
+
+### Changed
+- **B1 — Python 3.13 standardization (`README.md`, `FULL_DOCUMENTATION_EN.md`, `specs/tech-stack.md`, `.env.example`):** Updated Python requirement to `3.13`, documented production startup without `--reload` (`POS_ENV=production`), and removed misleading relative `.env` `DATABASE_URL`.
+- **B3 & B6 — App-root DB path & power-loss durability (`database.py`, `auth.py`):** Anchored `.env` and default/relative SQLite paths to `APP_ROOT` (`Path(__file__).resolve().parent`) rather than `os.getcwd()`, while preserving explicit caller `DATABASE_URL`/`POS_DB_PATH` overrides. Switched SQLite `PRAGMA synchronous` from `NORMAL` to `FULL` (keeping `journal_mode=WAL` and `busy_timeout=8000`).
+- **B5 — Exact pinned dependencies (`requirements.txt`, `requirements-windows.txt`):** Pinned all 13 direct and 24 transitive runtime/test packages to exact `==` versions matching Python 3.13.5 (with platform markers for `colorama` and `uvloop`, and `pywin32==312` in `requirements-windows.txt`).
+- **Integer Kyat rounding & quick wins (`routers/orders.py`, `routers/reports.py`, `routers/analytics.py`, `services/order_history.py`, `services/payment_totals.py`, `static/waiter.js`, `static/counter.js`, `main.py`):** Applied whole-Kyat `ROUND_HALF_UP` across order line items, cancellations, checkout discounts, table-settle split allocations, payment breakdowns, and reports; rejected `PUT /api/orders/{order_id}/status` with `status="completed"` on unpaid orders (`400`); disabled `/docs`, `/redoc`, and `/openapi.json` when `POS_ENV=production` or `POS_DISABLE_DOCS=1`.
+
+### Verified
+- Full suite on Python 3.13.5 (`venv/bin/python -m pytest tests/ -v --timeout=240`): **1278 passed, 0 failed**.
+- Phase 5 (`test_05_load_concurrency.py`) under `PRAGMA synchronous=FULL`: `0` errors across `287` rush-hour requests, `drift=0.00`, `integrity_check=ok`, `foreign_key_violations=0`; p95 latencies: `order_submit=393.87 ms`, `order_checkout=404.90 ms`, `reports_sales=377.89 ms`, `reports_daily_sales=394.94 ms`, `ws_fanout http=27.19 ms`.
+- Repo `pos.db` verified completely untouched (`SHA-256: e3fdfecefc3cd2cb2c506ecd626f87af78e02f303c6994db53755398c1ed8370`).
+
 ## 2026-12-03 — Phase 5 load, concurrency & SQLite durability hardening
 
 ### Summary

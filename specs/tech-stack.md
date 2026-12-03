@@ -3,7 +3,7 @@
 ## Overview
 This POS system is currently built with:
 - **Frontend:** JavaScript static UI (served from FastAPI) for waiter/cashier/admin screens
-- **Backend:** Python **FastAPI** for REST APIs + WebSocket realtime
+- **Backend:** Python **3.13**, **FastAPI** for REST APIs + WebSocket realtime
 - **Database:** **SQLAlchemy** ORM with models defined in `models.py`
   - **PostgreSQL:** planned for later (production target), currently defaulting to SQLite for local/dev
 
@@ -95,7 +95,9 @@ This POS system is currently built with:
   - `grand_total = _round_money(max(subtotal - discount_amount, 0))`
   - Legacy fixed 5% order-level tax is **replaced** by per-item tax.
 - **Waiter breakdown fields** on `GET /api/orders/{id}/details`: `breakdown_subtotal`, `breakdown_discount_total`, `breakdown_tax_total`, `breakdown_grand_total`
-- Prefer explicit rounding rules (currently many computations round to 2 decimals; later we will move to `Decimal` + `Numeric` for stronger guarantees).
+- **Integer Kyat rounding (`ROUND_HALF_UP`):** all computed backend money values (`services/money.py`: `round_kyat`, using `Decimal.quantize(Decimal("1"), rounding=ROUND_HALF_UP)`) round to whole 1 Kyat across unit discounts, unit taxes, line subtotals, order totals, checkout discounts, split-payment parts, change, and reports so orders, payments, and sales reports reconcile with `0.00` drift.
+- **SQLite durability & fixed DB path:** `database.py` resolves relative/default SQLite paths against the repository root (never CWD) and sets `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=FULL`, `PRAGMA busy_timeout=8000`.
+- **Production docs toggle:** `/docs`, `/redoc`, and `/openapi.json` are disabled when `POS_ENV=production` or `POS_DISABLE_DOCS=1`.
 - Always validate input constraints on the server:
   - quantity >= 1
   - valid enum literals for statuses

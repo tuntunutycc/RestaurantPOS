@@ -74,7 +74,9 @@ FUZZ_PAYLOADS = [
 
 
 def _round2(x: float) -> float:
-    return round(float(x) + 1e-12, 2)
+    from services.money import round_kyat
+
+    return round_kyat(x)
 
 
 def _uid() -> str:
@@ -410,7 +412,10 @@ def test_chaos_full_shift_accounting_reconciliation(
                 )
             elif kind == 2:
                 # 5% checkout discount then split tender on discounted total
-                discounted = _round2(max(total * 0.95, 0))
+                from services.money import percent_of_kyat, subtract_kyat
+
+                disc_amt = percent_of_kyat(total, 5)
+                discounted = subtract_kyat(total, disc_amt, floor_zero=True)
                 half = _round2(discounted / 2)
                 pay = _checkout(
                     client,
@@ -418,7 +423,7 @@ def test_chaos_full_shift_accounting_reconciliation(
                     oid,
                     payment_method="split",
                     cash_amount=half,
-                    kpay_amount=_round2(discounted - half),
+                    kpay_amount=subtract_kyat(discounted, half, floor_zero=True),
                     discount_type="percentage",
                     discount_value=5,
                 )
@@ -746,13 +751,14 @@ def test_chaos_capture_receipt_and_kitchen_visual_artifacts(client, db_session, 
             }
         )
     total = float(details["total_amount"])
+    cash_half = _round2(total / 2)
     pay = _checkout(
         client,
         cashier,
         oid,
         payment_method="split",
-        cash_amount=_round2(total / 2),
-        kpay_amount=_round2(total - total / 2),
+        cash_amount=cash_half,
+        kpay_amount=_round2(total - cash_half),
         amount_tendered=total,
         issue_receipt=False,
     )

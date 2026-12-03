@@ -19,8 +19,8 @@ Role constants: `rbac.py`. Request/response shapes: `schemas.py`.
 
 | Method | Path | Roles | Notes |
 |--------|------|-------|-------|
-| POST | `/api/auth/login` | `root`, `admin` only | Password; cross-role → `403` |
-| POST | `/api/auth/login-pin` | `cashier`, `waiter`, `account` | 4-digit PIN; cross-role → `403` |
+| POST | `/api/auth/login` | `root`, `admin` only | Password; cross-role → `403`. After 5 consecutive failures per `(client IP, username)` → `429` for 5 min (`Retry-After`) |
+| POST | `/api/auth/login-pin` | `cashier`, `waiter`, `account` | 4-digit PIN; cross-role → `403`. After 5 consecutive failures per client IP → `429` for 5 min (`Retry-After`) |
 | GET | `/api/auth/me` | Authenticated | Validates JWT + session `jti` |
 | POST | `/api/auth/change-password` | `root`, `admin` | PIN roles → `403` |
 
@@ -138,7 +138,7 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/daily-vouchers?date=&discount=&cashier_id=` | `DailyVoucherHistoryResponse` | Paid vouchers; optional per-cashier filter; account ≤ 90 days. |
 | GET | `/api/orders/daily-history/export?date=&discount=&status=&cashier_id=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
 | — | checkout body rule | `OrderCheckoutRequest` | `discount_type=percentage` with `discount_value > 100` → `422` (FR-QA-3) |
-| PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy path. A `paid`/`completed`/`cancelled` order cannot change status (`400`); `paid` is refused (use checkout, `400`); `completed` needs a checkout role (waiter `403`); `cancelled` needs the cancel permission. See `feature-backend-core-qa` FR-QA-1/2 |
+| PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy path. A `paid`/`completed`/`cancelled` order cannot change status (`400`); `paid` is refused (use checkout, `400`); `completed` on an unpaid order is refused (`400`; must use checkout); `cancelled` needs the cancel permission. See `feature-backend-core-qa` FR-QA-1/2 and `feature-prod-readiness-hardening` FR-PR8 |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |
 | GET | `/api/orders/{order_id}/details` | `OrderDetailsResponse` | **Full breakdown** + item snapshots |
 | PUT | `/api/orders/{order_id}/items/{item_id}/status` | `OrderDetailsResponse` | `pending`/`cooking`/`served` for POS roles; **`cancelled` requires root/admin/cashier** (waiter `403`). Same body as `GET .../details` |

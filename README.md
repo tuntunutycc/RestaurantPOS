@@ -213,9 +213,9 @@ Main pages:
 
 ### First-time install (local)
 
-1. **Install dependencies**
+1. **Install dependencies (Python 3.13)**
    ```bash
-   python -m venv venv
+   python3.13 -m venv venv
    source venv/bin/activate   # Windows: venv\Scripts\activate
    pip install -r requirements.txt
    ```
@@ -225,14 +225,20 @@ Main pages:
    cp .env.example .env
    ```
    Minimum variables:
-   - `DATABASE_URL=sqlite:///./pos.db` (default SQLite file in project root)
+   - `POS_DB_PATH` or `DATABASE_URL` (optional; defaults to `<repo>/pos.db` anchored to the repo root, never CWD)
    - `JWT_SECRET_KEY=<random-32+-char-secret>` (required in production)
+   - `POS_ENV=production` (recommended in shop production; disables `/docs`, `/redoc`, `/openapi.json`)
 
 3. **Start the server**
-   ```bash
-   uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-   ```
-   On first startup, SQLAlchemy creates tables automatically (`main.py` lifespan).
+   - Local development (with hot reload):
+     ```bash
+     uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+     ```
+   - Production (no `--reload`, docs disabled):
+     ```bash
+     POS_ENV=production uvicorn main:app --host 0.0.0.0 --port 8000
+     ```
+   On first startup, SQLAlchemy creates tables automatically (`main.py` lifespan) with `PRAGMA journal_mode=WAL` and `PRAGMA synchronous=FULL`.
 
 4. **Bootstrap the first root user** (required before anyone can log in)
 
@@ -312,7 +318,7 @@ Cashier USB / installed-queue receipt printing uses **`pywin32`** and the **Wind
 
 1. **Prerequisites**
    - [Git for Windows](https://git-scm.com/download/win)
-   - [Python 3.11+](https://www.python.org/downloads/) (check **Add python.exe to PATH** during install)
+   - [Python 3.13](https://www.python.org/downloads/) (tested on Python 3.13.5; check **Add python.exe to PATH** during install)
    - Windows printer online in **Settings → Bluetooth & devices → Printers & scanners** (e.g. `POSPrinter POS-80(300DPI)`)
 
 2. **Clone the repository**
@@ -321,23 +327,28 @@ Cashier USB / installed-queue receipt printing uses **`pywin32`** and the **Wind
    cd RestaurantPOS
    ```
 
-3. **Create and activate a virtual environment**
+3. **Create and activate a Python 3.13 virtual environment**
    ```bat
-   python -m venv venv
+   py -3.13 -m venv venv
    venv\Scripts\activate
+   python --version
    ```
+   Confirm `python --version` prints `Python 3.13.x`.
 
-4. **Install dependencies (includes `pywin32`)**
+4. **Install pinned dependencies (includes `pywin32`)**
    ```bat
    pip install -r requirements-windows.txt
    ```
-   `requirements-windows.txt` installs `requirements.txt` plus `pywin32`.
+   `requirements-windows.txt` installs the pinned `requirements.txt` plus `pywin32==312`.
 
 5. **Configure environment**
    ```bat
    copy .env.example .env
    ```
-   Edit `.env` and set at least a strong `JWT_SECRET_KEY` (32+ characters).
+   Edit `.env` and set:
+   - `JWT_SECRET_KEY=<strong-random-32+-chars>`
+   - `POS_ENV=production` (disables public `/docs`, `/redoc`, and `/openapi.json`)
+   - `POS_BACKUP_DIR=D:\RestaurantPOS-Backups` (recommended: a separate drive or synced folder)
 
 6. **Seed the first root user** (first install only)
 
@@ -352,19 +363,45 @@ Cashier USB / installed-queue receipt printing uses **`pywin32`** and the **Wind
    python scripts\seed_root.py --username root --password "YourSecurePass123"
    ```
 
-7. **Run the server**
+7. **Run the server (production — no `--reload`)**
    ```bat
-   uvicorn main:app --host 0.0.0.0 --port 8000
+   venv\Scripts\uvicorn.exe main:app --host 0.0.0.0 --port 8000
    ```
    Open `http://localhost:8000/login`.
+   > Do not pass `--reload` in production, and run from any working directory safely (`database.py` resolves `pos.db` relative to the repository root, never CWD).
 
-8. **Enable Windows receipt printing in Admin**
+8. **Daily Automated Backup (Windows Task Scheduler) & Restore**
+
+   `scripts\backup_db.py` uses SQLite's WAL-safe online `sqlite3.Connection.backup()` API, runs `PRAGMA integrity_check` on every backup, and prunes backups older than 30 days.
+
+   **Run a manual backup test:**
+   ```bat
+   venv\Scripts\python.exe scripts\backup_db.py --backup-dir D:\RestaurantPOS-Backups
+   ```
+
+   **Register a daily Windows Task Scheduler job (runs daily at 03:00 AM as Administrator):**
+   ```bat
+   schtasks /Create /TN "RestaurantPOS-DailyBackup" /SC DAILY /ST 03:00 /TR "\"C:\RestaurantPOS\venv\Scripts\python.exe\" \"C:\RestaurantPOS\scripts\backup_db.py\" --backup-dir \"D:\RestaurantPOS-Backups\"" /RL HIGHEST /F
+   ```
+   *(Adjust `C:\RestaurantPOS` and `D:\RestaurantPOS-Backups` to match your install and backup drive, or set `POS_BACKUP_DIR` in `.env`.)*
+
+   **Verify or trigger immediately:**
+   ```bat
+   schtasks /Run /TN "RestaurantPOS-DailyBackup"
+   ```
+
+   **Restore from a verified backup (stop `uvicorn` first!):**
+   ```bat
+   venv\Scripts\python.exe scripts\backup_db.py --restore "D:\RestaurantPOS-Backups\pos.backup-YYYYmmdd-HHMMSS.db" --target "C:\RestaurantPOS\pos.db"
+   ```
+
+9. **Enable Windows receipt printing in Admin**
    - Counter → Kitchen Printer Settings → Print mode = **Windows printer (USB / installed queue)**
    - Set **Render mode = Image mode** for correct Myanmar text
    - Printers → edit the **cashier** printer → select the Windows queue (e.g. `POSPrinter POS-80(300DPI)`) → Save
    - Checkout with **Print Receipt** enabled
 
-9. **Printer diagnostic log file**
+10. **Printer diagnostic log file**
    - After any print job, open:
      `logs\printing\print.log`
    - That file records backend, render mode, Windows queue / LAN target, Myanmar font path loaded (or missing), shaping backend (`raqm` / `harfbuzz`), and success/failure details.

@@ -786,11 +786,11 @@ class TestMoney:
 
     def test_checkout_amount_discount_and_rounding(self, env):
         d = env.dish("Odd", 333.33)
-        oid = env.order(d["id"], 3)  # 999.99
-        assert env.details(oid)["total_amount"] == 999.99
+        oid = env.order(d["id"], 3)  # 333 * 3 = 999 (whole Kyat ROUND_HALF_UP)
+        assert env.details(oid)["total_amount"] == 999.0
         res = env.pay_cash(oid, 1000, discount_type="amount", discount_value=0.99)
         assert res.status_code == 200, res.text
-        assert res.json()["total_amount"] == 999.0 and res.json()["change_amount"] == 1.0
+        assert res.json()["total_amount"] == 998.0 and res.json()["change_amount"] == 2.0
 
     def test_discount_never_makes_total_negative(self, env):
         oid = env.order(env.dish("Cheap", 1000.0)["id"], 1)

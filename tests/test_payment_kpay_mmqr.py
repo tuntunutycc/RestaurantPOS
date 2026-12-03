@@ -212,13 +212,13 @@ def test_amounts_with_cents_add_up_to_the_total(client, db_session, auth_headers
     order = _open_order(db_session, total=100.0)
     res = _checkout(
         client, auth_headers("cashier"), order.id,
-        kpay_amount=33.33, mmqr_amount=33.33, cash_amount=33.34,
+        kpay_amount=33.0, mmqr_amount=33.0, cash_amount=34.0,
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert (body["kpay_amount"], body["mmqr_amount"], body["cash_amount"]) == (33.33, 33.33, 33.34)
+    assert (body["kpay_amount"], body["mmqr_amount"], body["cash_amount"]) == (33.0, 33.0, 34.0)
     assert body["change_amount"] == 0.0
-    assert round(body["kpay_amount"] + body["mmqr_amount"] + body["cash_amount"], 2) == 100.0
+    assert body["kpay_amount"] + body["mmqr_amount"] + body["cash_amount"] == 100.0
 
 
 @pytest.mark.parametrize(

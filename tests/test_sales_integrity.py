@@ -33,7 +33,8 @@ def test_sales_and_order_history_survive_menu_and_category_deletion(
     category_name = f"Integrity-Cat-{suffix}"
     unit_price = 18.50
     quantity = 2
-    line_subtotal = round(unit_price * quantity, 2)
+    # Whole-Kyat ROUND_HALF_UP: unit 18.50 -> 19; 19 * 2 = 38.0
+    line_subtotal = 38.0
 
     # 1–2. Create category and menu item via admin API.
     cat_res = client.post(
@@ -135,7 +136,7 @@ def test_sales_and_order_history_survive_menu_and_category_deletion(
     )
     assert order_line is not None, "OrderItem FK to menu_items must remain intact"
     assert order_line.menu_item_name_at_sale == item_name
-    assert float(order_line.unit_price_at_sale) == unit_price
+    assert float(order_line.unit_price_at_sale) == 19.0
     assert order_line.category_name_at_sale == category_name
 
     # Item hidden from active menu list only.

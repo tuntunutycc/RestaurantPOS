@@ -1,5 +1,6 @@
 """FastAPI application for the Restaurant POS system."""
 
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -888,60 +889,7 @@ async def lifespan(app: FastAPI):
     engine.dispose()
 
 
-app = FastAPI(title="Restaurant POS API", lifespan=lifespan)
-
 _REVALIDATE_CONTENT_TYPES = ("text/html", "text/css", "application/javascript", "text/javascript")
-
-
-@app.middleware("http")
-async def revalidate_static_assets(request, call_next):
-    """HTML/JS/CSS must be revalidated (ETag → 304) on every load.
-
-    Without a Cache-Control header browsers apply heuristic freshness (a fraction of the
-    file's age), so shop devices could keep running a stale counter.js/waiter.js for
-    hours or days after a deploy. API responses are left untouched.
-    """
-    response = await call_next(request)
-    if (
-        request.method in ("GET", "HEAD")
-        and not request.url.path.startswith("/api/")
-        and "cache-control" not in response.headers
-    ):
-        ctype = response.headers.get("content-type", "").lower()
-        if ctype.startswith(_REVALIDATE_CONTENT_TYPES) or response.status_code == 304:
-            response.headers["Cache-Control"] = "no-cache"
-    return response
-from services import validation_errors  # noqa: E402
-
-validation_errors.install(app)
-app.include_router(setup.router)
-app.include_router(root_users.router)
-app.include_router(auth.router)
-app.include_router(menu.router)
-app.include_router(orders.router)
-app.include_router(reports.router)
-app.include_router(analytics.router)
-app.include_router(users.router)
-app.include_router(tables.router)
-app.include_router(kitchen_printers.router)
-app.include_router(receipt_settings.router)
-app.include_router(menu_backup.router)
-app.include_router(printers.router)
-app.include_router(predefined_instructions.router)
-
-
-@app.get("/api/health")
-def health_check():
-    """Health check endpoint."""
-    return {"message": "POS Server is running"}
-
-
-@app.get("/favicon.ico", include_in_schema=False)
-def favicon():
-    """Avoid 404 when browsers request favicon.ico."""
-    return Response(status_code=204)
-
-
 static_dir = Path(__file__).parent / "static"
 images_dir = static_dir / "images"
 images_dir.mkdir(exist_ok=True)
@@ -951,107 +899,163 @@ menu_images_dir.mkdir(exist_ok=True)
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 
 
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
-    """WebSocket endpoint for real-time updates (e.g. menu_item_added)."""
-    manager: ConnectionManager = websocket.app.state.ws_manager
-    await manager.connect(websocket)
-    try:
-        while True:
-            await websocket.receive_text()  # keep connection alive; ignore client messages
-    except Exception:
-        pass
-    finally:
-        await manager.disconnect(websocket)
+def is_docs_disabled() -> bool:
+    """Return True when public API docs (/docs, /redoc, /openapi.json) should be disabled."""
+    pos_env = os.getenv("POS_ENV", "").strip().lower()
+    disable_docs = os.getenv("POS_DISABLE_DOCS", "").strip().lower()
+    return pos_env == "production" or disable_docs in {"1", "true", "yes", "on"}
 
 
-@app.post("/api/upload")
-async def upload_image(
-    file: UploadFile,
-    current_user: User = Depends(require_roles(["root", "admin"])),
-):
-    """Upload an image for menu items. Admin only. Saves to static/images/ and returns the URL path."""
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED_IMAGE_EXTENSIONS:
-        return JSONResponse(
-            status_code=400,
-            content={"detail": "Allowed types: jpg, jpeg, png, gif, webp"},
-        )
-    name = f"{uuid.uuid4().hex}{suffix}"
-    path = images_dir / name
-    content = await file.read()
-    path.write_bytes(content)
-    return {"url": f"/images/{name}"}
+def create_app(*, disable_docs: bool | None = None) -> FastAPI:
+    docs_off = is_docs_disabled() if disable_docs is None else disable_docs
+    fastapi_app = FastAPI(
+        title="Restaurant POS API",
+        lifespan=lifespan,
+        docs_url=None if docs_off else "/docs",
+        redoc_url=None if docs_off else "/redoc",
+        openapi_url=None if docs_off else "/openapi.json",
+    )
+
+    @fastapi_app.middleware("http")
+    async def revalidate_static_assets(request, call_next):
+        """HTML/JS/CSS must be revalidated (ETag → 304) on every load.
+
+        Without a Cache-Control header browsers apply heuristic freshness (a fraction of the
+        file's age), so shop devices could keep running a stale counter.js/waiter.js for
+        hours or days after a deploy. API responses are left untouched.
+        """
+        response = await call_next(request)
+        if (
+            request.method in ("GET", "HEAD")
+            and not request.url.path.startswith("/api/")
+            and "cache-control" not in response.headers
+        ):
+            ctype = response.headers.get("content-type", "").lower()
+            if ctype.startswith(_REVALIDATE_CONTENT_TYPES) or response.status_code == 304:
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    from services import validation_errors  # noqa: E402
+
+    validation_errors.install(fastapi_app)
+    fastapi_app.include_router(setup.router)
+    fastapi_app.include_router(root_users.router)
+    fastapi_app.include_router(auth.router)
+    fastapi_app.include_router(menu.router)
+    fastapi_app.include_router(orders.router)
+    fastapi_app.include_router(reports.router)
+    fastapi_app.include_router(analytics.router)
+    fastapi_app.include_router(users.router)
+    fastapi_app.include_router(tables.router)
+    fastapi_app.include_router(kitchen_printers.router)
+    fastapi_app.include_router(receipt_settings.router)
+    fastapi_app.include_router(menu_backup.router)
+    fastapi_app.include_router(printers.router)
+    fastapi_app.include_router(predefined_instructions.router)
+
+    @fastapi_app.get("/api/health")
+    def health_check():
+        """Health check endpoint."""
+        return {"message": "POS Server is running"}
+
+    @fastapi_app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        """Avoid 404 when browsers request favicon.ico."""
+        return Response(status_code=204)
+
+    @fastapi_app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket):
+        """WebSocket endpoint for real-time updates (e.g. menu_item_added)."""
+        manager: ConnectionManager = websocket.app.state.ws_manager
+        await manager.connect(websocket)
+        try:
+            while True:
+                await websocket.receive_text()  # keep connection alive; ignore client messages
+        except Exception:
+            pass
+        finally:
+            await manager.disconnect(websocket)
+
+    @fastapi_app.post("/api/upload")
+    async def upload_image(
+        file: UploadFile,
+        current_user: User = Depends(require_roles(["root", "admin"])),
+    ):
+        """Upload an image for menu items. Admin only. Saves to static/images/ and returns the URL path."""
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in ALLOWED_IMAGE_EXTENSIONS:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Allowed types: jpg, jpeg, png, gif, webp"},
+            )
+        name = f"{uuid.uuid4().hex}{suffix}"
+        path = images_dir / name
+        content = await file.read()
+        path.write_bytes(content)
+        return {"url": f"/images/{name}"}
+
+    @fastapi_app.get("/images/{filename}")
+    def get_legacy_image(filename: str):
+        """Backward-compatible image route for old rows storing /images/<file>."""
+        safe_name = Path(filename).name
+        candidates = [
+            images_dir / safe_name,
+            menu_images_dir / safe_name,
+        ]
+        for path in candidates:
+            if path.exists() and path.is_file():
+                return FileResponse(path)
+        return JSONResponse(status_code=404, content={"detail": "Image not found"})
+
+    @fastapi_app.get("/waiter")
+    def waiter_page():
+        """Serve the Waiter POS UI."""
+        return FileResponse(static_dir / "waiter.html")
+
+    @fastapi_app.get("/")
+    def root_page():
+        """Start app at the login page."""
+        return RedirectResponse(url="/login", status_code=302)
+
+    @fastapi_app.get("/counter")
+    def counter_page():
+        """Serve the Counter / Admin UI."""
+        return FileResponse(static_dir / "counter.html")
+
+    @fastapi_app.get("/table-dashboard")
+    def table_dashboard_page():
+        """Serve the shared Table Dashboard (Admin + Waiter)."""
+        return FileResponse(static_dir / "table-dashboard.html")
+
+    @fastapi_app.get("/setup")
+    def setup_page():
+        """One-time root account setup."""
+        return FileResponse(static_dir / "setup.html")
+
+    @fastapi_app.get("/account")
+    def account_page():
+        """Read-only reports for account role."""
+        return FileResponse(static_dir / "account.html")
+
+    @fastapi_app.get("/order-history")
+    @fastapi_app.get("/admin/sales-history")
+    @fastapi_app.get("/cashier/history")
+    def order_history_page():
+        """Daily paid-order history + Excel export (admin/cashier)."""
+        return FileResponse(static_dir / "order-history.html")
+
+    @fastapi_app.get("/login")
+    def login_page():
+        """Serve the Login page (username/password for admins)."""
+        return FileResponse(static_dir / "login.html")
+
+    @fastapi_app.get("/pin-login")
+    def pin_login_page():
+        """Serve the Staff PIN login page (4-digit numpad)."""
+        return FileResponse(static_dir / "pin-login.html")
+
+    fastapi_app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
+    return fastapi_app
 
 
-@app.get("/images/{filename}")
-def get_legacy_image(filename: str):
-    """Backward-compatible image route for old rows storing /images/<file>."""
-    safe_name = Path(filename).name
-    candidates = [
-        images_dir / safe_name,
-        menu_images_dir / safe_name,
-    ]
-    for path in candidates:
-        if path.exists() and path.is_file():
-            return FileResponse(path)
-    return JSONResponse(status_code=404, content={"detail": "Image not found"})
-
-
-@app.get("/waiter")
-def waiter_page():
-    """Serve the Waiter POS UI."""
-    return FileResponse(static_dir / "waiter.html")
-
-
-@app.get("/")
-def root_page():
-    """Start app at the login page."""
-    return RedirectResponse(url="/login", status_code=302)
-
-
-@app.get("/counter")
-def counter_page():
-    """Serve the Counter / Admin UI."""
-    return FileResponse(static_dir / "counter.html")
-
-
-@app.get("/table-dashboard")
-def table_dashboard_page():
-    """Serve the shared Table Dashboard (Admin + Waiter)."""
-    return FileResponse(static_dir / "table-dashboard.html")
-
-
-@app.get("/setup")
-def setup_page():
-    """One-time root account setup."""
-    return FileResponse(static_dir / "setup.html")
-
-
-@app.get("/account")
-def account_page():
-    """Read-only reports for account role."""
-    return FileResponse(static_dir / "account.html")
-
-
-@app.get("/order-history")
-@app.get("/admin/sales-history")
-@app.get("/cashier/history")
-def order_history_page():
-    """Daily paid-order history + Excel export (admin/cashier)."""
-    return FileResponse(static_dir / "order-history.html")
-
-
-@app.get("/login")
-def login_page():
-    """Serve the Login page (username/password for admins)."""
-    return FileResponse(static_dir / "login.html")
-
-
-@app.get("/pin-login")
-def pin_login_page():
-    """Serve the Staff PIN login page (4-digit numpad)."""
-    return FileResponse(static_dir / "pin-login.html")
-
-
-app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
+app = create_app()

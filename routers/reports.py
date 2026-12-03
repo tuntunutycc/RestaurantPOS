@@ -36,6 +36,7 @@ from schemas import (
     TopSellingItemResponse,
     TodaySalesSummaryResponse,
 )
+from services.money import round_kyat, subtract_kyat, to_decimal
 from services.payment_totals import (
     cash_part,
     kpay_part,
@@ -151,11 +152,11 @@ def get_sales_period_report(
         .one()
     )
     total_orders = int(row[0] or 0)
-    grand_total = round(float(row[1] or 0.0), 2)
-    total_tax = round(float(row[2] or 0.0), 2)
-    total_cash = round(float(row[3] or 0.0), 2)
-    total_mobile = round(float(row[4] or 0.0), 2)
-    subtotal_revenue = round(grand_total - total_tax, 2)
+    grand_total = round_kyat(row[1])
+    total_tax = round_kyat(row[2])
+    total_cash = round_kyat(row[3])
+    total_mobile = round_kyat(row[4])
+    subtotal_revenue = subtract_kyat(grand_total, total_tax)
 
     return SalesPeriodReportResponse(
         period="monthly" if (period or "").strip().lower() == "monthly" else "daily",
@@ -165,8 +166,8 @@ def get_sales_period_report(
         total_tax=total_tax,
         grand_total_revenue=grand_total,
         total_cash=total_cash,
-        total_kpay=round(float(row[5] or 0.0), 2),
-        total_mmqr=round(float(row[6] or 0.0), 2),
+        total_kpay=round_kyat(row[5]),
+        total_mmqr=round_kyat(row[6]),
         total_mobile=total_mobile,
     )
 
@@ -200,19 +201,21 @@ def get_today_sales_summary(
 
     total_sales, total_orders, total_tax = q.one()
 
-    total_sales = float(total_sales or 0.0)
+    total_sales = round_kyat(total_sales)
     total_orders = int(total_orders or 0)
-    total_tax = float(total_tax or 0.0)
-    subtotal_revenue = round(total_sales - total_tax, 2)
-    average_order_value = (total_sales / total_orders) if total_orders > 0 else 0.0
+    total_tax = round_kyat(total_tax)
+    subtotal_revenue = subtract_kyat(total_sales, total_tax)
+    average_order_value = (
+        round_kyat(to_decimal(total_sales) / total_orders) if total_orders > 0 else 0.0
+    )
 
     return TodaySalesSummaryResponse(
         total_sales=total_sales,
         total_orders=total_orders,
         average_order_value=average_order_value,
         subtotal_revenue=subtotal_revenue,
-        total_tax=round(total_tax, 2),
-        grand_total_revenue=round(total_sales, 2),
+        total_tax=total_tax,
+        grand_total_revenue=total_sales,
     )
 
 
@@ -299,7 +302,7 @@ def get_item_sales_for_day(
                 menu_item_id=int(row.menu_item_id or 0),
                 item_name=str(row.menu_item_name or DELETED_ITEM_LABEL),
                 quantity_sold=int(row.quantity_sold or 0),
-                revenue=round(float(row.revenue or 0.0), 2),
+                revenue=round_kyat(row.revenue),
             )
             for row in rows
         ],
@@ -375,7 +378,7 @@ def get_item_sales_trend(
         by_day[key] = ItemSalesDayPoint(
             date=key,
             quantity_sold=int(row.quantity_sold or 0),
-            revenue=round(float(row.revenue or 0.0), 2),
+            revenue=round_kyat(row.revenue),
         )
     days: list[ItemSalesDayPoint] = []
     cursor = start_day
@@ -424,7 +427,7 @@ def get_hourly_sales_trend_today(
     return [
         HourlySalesTrendResponse(
             hour=f"{int(row.hour_of_day):02d}:00",
-            total=float(row.total_sales or 0.0),
+            total=round_kyat(row.total_sales),
         )
         for row in rows
     ]
@@ -473,7 +476,7 @@ def get_daily_sales_history(
         out.append(
             DailySalesPointResponse(
                 date=day_label,
-                total=float(row.total or 0.0),
+                total=round_kyat(row.total),
             )
         )
     return out
@@ -517,7 +520,7 @@ def get_monthly_sales_history(
     return [
         MonthlySalesPointResponse(
             month=calendar.month_abbr[int(row.month_num)],
-            total=float(row.total or 0.0),
+            total=round_kyat(row.total),
         )
         for row in rows
     ]
@@ -557,7 +560,7 @@ def get_category_sales_breakdown(
     return [
         CategorySalesPointResponse(
             category_name=str(row.category_name or "Uncategorized"),
-            total_sales=float(row.total_sales or 0.0),
+            total_sales=round_kyat(row.total_sales),
         )
         for row in rows
     ]
@@ -599,7 +602,7 @@ def get_cancellations_summary(
 
     return CancellationsSummaryResponse(
         total_cancelled_items=int(total_cancelled_items or 0),
-        total_lost_revenue=float(total_lost_revenue or 0.0),
+        total_lost_revenue=round_kyat(total_lost_revenue),
         top_cancelled_items=[
             CancelledItemCountResponse(
                 item_name=str(row.item_name or ""),
@@ -661,11 +664,11 @@ def get_sales_by_cashier(
             user_id=int(row.user_id),
             username=str(row.username),
             role=str(row.role),
-            total_sales=float(row.total_sales or 0.0),
+            total_sales=round_kyat(row.total_sales),
             order_count=int(row.order_count or 0),
-            cash=round(float(row.cash or 0.0), 2),
-            kpay=round(float(row.kpay or 0.0), 2),
-            mmqr=round(float(row.mmqr or 0.0), 2),
+            cash=round_kyat(row.cash),
+            kpay=round_kyat(row.kpay),
+            mmqr=round_kyat(row.mmqr),
             mobile_unspecified=mobile_unspecified(row.mobile, row.kpay, row.mmqr),
         )
         for row in rows
@@ -717,7 +720,7 @@ def get_sales_by_order_staff(
             user_id=int(row.user_id),
             username=str(row.username),
             role=str(row.role),
-            total_sales=float(row.total_sales or 0.0),
+            total_sales=round_kyat(row.total_sales),
             order_count=int(row.order_count or 0),
         )
         for row in rows
@@ -773,7 +776,7 @@ def get_promoted_sales_by_waiter(
             user_id=int(row.user_id),
             username=str(row.username),
             role=str(row.role),
-            total_sales=float(row.total_sales or 0.0),
+            total_sales=round_kyat(row.total_sales),
             quantity=int(row.quantity or 0),
             line_count=int(row.line_count or 0),
         )

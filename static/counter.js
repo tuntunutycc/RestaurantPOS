@@ -2273,14 +2273,17 @@ function getCheckoutDiscountState() {
 function calculateOrderDiscountAmount(subtotal, discountType, discountValue) {
   const safeSubtotal = Number.isFinite(subtotal) ? subtotal : 0;
   const safeValue = Number.isFinite(discountValue) && discountValue > 0 ? discountValue : 0;
-  if (discountType === 'percentage') return safeSubtotal * (safeValue / 100);
-  if (discountType === 'amount') return safeValue;
+  if (discountType === 'percentage') return (safeSubtotal * safeValue) / 100;
+  if (discountType === 'amount') return Math.min(roundMoney(safeValue), safeSubtotal);
   return 0;
 }
 
 function roundMoney(value) {
   const safe = Number.isFinite(value) ? value : 0;
-  return Math.round(safe * 100) / 100;
+  const normalized = safe < 0
+    ? -Math.round(Number(Math.abs(safe).toFixed(6)))
+    : Math.round(Number(safe.toFixed(6)));
+  return normalized === 0 ? 0 : normalized;
 }
 
 function computeOrderLineTaxTotal(items) {

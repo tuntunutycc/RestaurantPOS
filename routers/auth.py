@@ -1,6 +1,6 @@
 """Authentication API: login and token."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from auth import create_access_token, get_current_user, hash_password, verify_password
@@ -13,6 +13,11 @@ from schemas import (
     LoginRequest,
     TokenResponse,
     UserResponse,
+)
+from services.login_throttle import (
+    login_throttle,
+    password_throttle_key,
+    pin_throttle_key,
 )
 from services.sessions import create_session
 
@@ -27,24 +32,40 @@ def _device_id(raw: str | None) -> str:
     return value or "unknown"
 
 
+def _raise_if_locked(throttle_key: str) -> None:
+    remaining = login_throttle.check_locked(throttle_key)
+    if remaining is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed login attempts. Try again in {remaining} seconds.",
+            headers={"Retry-After": str(remaining)},
+        )
+
+
 @router.post("/login-pin", response_model=TokenResponse)
-def login_pin(body: LoginPinRequest, db: Session = Depends(get_db)):
+def login_pin(body: LoginPinRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticate with 4-digit PIN (cashier, waiter, account). Single-device: new login revokes prior sessions."""
+    throttle_key = pin_throttle_key(request)
+    _raise_if_locked(throttle_key)
+
     user = (
         db.query(User)
         .filter(User.pin_code == body.pin_code, User.is_deleted.is_(False))
         .first()
     )
     if user and user.role in PASSWORD_ROLES:
+        login_throttle.record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=_MSG_USE_PASSWORD_LOGIN,
         )
     if not user or user.role not in PIN_ROLES:
+        login_throttle.record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Wrong PIN",
         )
+    login_throttle.reset(throttle_key)
     jti = create_session(db, user, _device_id(body.device_id))
     db.commit()
     token = create_access_token(user.id, user.role, jti)
@@ -55,29 +76,35 @@ def login_pin(body: LoginPinRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """
     Authenticate with username and password (root, admin only).
 
     root/admin: multi-device sessions allowed.
     """
+    throttle_key = password_throttle_key(request, body.username)
+    _raise_if_locked(throttle_key)
+
     user = (
         db.query(User)
         .filter(User.username == body.username.strip().lower(), User.is_deleted.is_(False))
         .first()
     )
     if user and user.role in PIN_ROLES:
+        login_throttle.record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=_MSG_USE_PIN_LOGIN,
         )
     if not user or user.role not in PASSWORD_ROLES:
+        login_throttle.record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
     try:
         if not verify_password(body.password, user.password_hash):
+            login_throttle.record_failure(throttle_key)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password",
@@ -85,10 +112,12 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     except HTTPException:
         raise
     except Exception:
+        login_throttle.record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
+    login_throttle.reset(throttle_key)
     jti = create_session(db, user, _device_id(body.device_id))
     db.commit()
     token = create_access_token(user.id, user.role, jti)

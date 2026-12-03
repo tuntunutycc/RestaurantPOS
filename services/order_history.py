@@ -10,6 +10,7 @@ from sqlalchemy import and_, exists, or_
 from sqlalchemy.orm import Session, joinedload
 
 from models import Order, OrderItem, User
+from services.money import add_kyat, percent_of_kyat, round_kyat, to_decimal
 
 _PAID_STATUSES = ("paid", "completed")
 _CANCELLED_STATUSES = ("cancelled",)
@@ -60,10 +61,7 @@ def order_cancel_scope(order: Order) -> str | None:
 
 
 def cancelled_amount(order: Order) -> float:
-    return round(
-        sum(float(getattr(oi, "subtotal", 0.0) or 0.0) for oi in cancelled_lines(order)),
-        2,
-    )
+    return add_kyat(*(getattr(oi, "subtotal", 0.0) or 0.0 for oi in cancelled_lines(order)))
 
 
 def _lines_in_id_order(order: Order) -> list[OrderItem]:
@@ -112,21 +110,21 @@ def item_discount_total(order: Order) -> float:
         unit = float(getattr(oi, "unit_discount_at_sale", 0.0) or 0.0)
         qty = int(getattr(oi, "quantity", 1) or 1)
         if unit > 0 and qty > 0:
-            total += unit * qty
-    return round(total, 2)
+            total = add_kyat(total, to_decimal(unit) * qty)
+    return round_kyat(total)
 
 
 def order_discount_amount(order: Order) -> float:
     """Checkout discount money applied against active line subtotals."""
-    subtotal = sum(float(getattr(oi, "subtotal", 0.0) or 0.0) for oi in active_lines(order))
+    subtotal = add_kyat(*(getattr(oi, "subtotal", 0.0) or 0.0 for oi in active_lines(order)))
     dtype = (getattr(order, "discount_type", None) or "").strip().lower()
     dval = float(getattr(order, "discount_value", 0.0) or 0.0)
     if dval < 0:
         dval = 0.0
     if dtype == "percentage" and dval > 0:
-        return round(subtotal * (dval / 100.0), 2)
+        return percent_of_kyat(subtotal, dval)
     if dtype == "amount" and dval > 0:
-        return round(min(dval, subtotal), 2)
+        return round_kyat(min(to_decimal(dval), to_decimal(subtotal)))
     return 0.0
 
 
@@ -159,10 +157,7 @@ def build_daily_voucher_rows(orders: Iterable[Order]) -> list[dict]:
     for voucher_no, members in groups.items():
         members_sorted = sorted(members, key=lambda o: int(getattr(o, "id", 0) or 0))
         first = members_sorted[0]
-        total = round(
-            sum(float(getattr(o, "total_amount", 0.0) or 0.0) for o in members_sorted),
-            2,
-        )
+        total = add_kyat(*(getattr(o, "total_amount", 0.0) or 0.0 for o in members_sorted))
         rows.append(
             {
                 "voucher_no": voucher_no,

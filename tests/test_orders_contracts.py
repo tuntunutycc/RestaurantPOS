@@ -85,14 +85,14 @@ def test_update_order_status_response_contract(client, db_session, auth_headers)
     res = client.put(
         f"/api/orders/{order_id}/status",
         headers=auth_headers("admin"),
-        json={"status": "completed"},
+        json={"status": "dining"},
     )
     assert res.status_code == 200, res.text
     body = res.json()
 
     assert set(body.keys()) == {"id", "status"}
     assert body["id"] == order_id
-    assert body["status"] == "completed"
+    assert body["status"] == "dining"
 
 
 def test_update_order_status_rejects_invalid_literal_422(client, db_session, auth_headers):
@@ -136,9 +136,9 @@ def test_update_order_status_normalizes_whitespace_and_case(client, db_session, 
     res = client.put(
         f"/api/orders/{order_id}/status",
         headers=auth_headers("admin"),
-        json={"status": "  COMPLETED  "},
+        json={"status": "  DINING  "},
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["status"] == "completed"
+    assert body["status"] == "dining"
 
