@@ -135,6 +135,9 @@ def test_checkout_receipt_time_is_pay_moment_not_created_at(
         )
         after = format_slip_datetime(datetime.utcnow() + timedelta(seconds=5))
         assert res.status_code == 200, res.text
+        db_session.refresh(order)
+        assert order.paid_at is not None
+        assert opened < order.paid_at < datetime.utcnow() + timedelta(seconds=5)
         out = Path(tmp_path) / "cashier_printer_output.txt"
         assert out.exists()
         text = out.read_text(encoding="utf-8")
@@ -149,3 +152,59 @@ def test_checkout_receipt_time_is_pay_moment_not_created_at(
         db_session.query(OrderItem).filter(OrderItem.order_id == order.id).delete()
         db_session.query(Order).filter(Order.id == order.id).delete()
         db_session.commit()
+
+
+def test_grand_total_is_larger_and_bold_without_overflow_or_a_double_size_banner():
+    """Image mode: +2pt and a 1px stroke, still inside 58mm and 80mm paper.
+
+    Text mode uses ESC/POS bold only. Double width/height would run off a
+    58mm roll and pull the total toward the cutter.
+    """
+    from services.printing.image_renderer import PADDING_X_PX, render_ticket_image
+    from services.printing.ticket import (
+        CUT_MARGIN_PX,
+        build_escpos_raster_payload,
+        build_escpos_text_payload,
+        emphasis_line,
+        plain_ticket_text,
+    )
+
+    label = "Grand Total:  5500.00"
+    normal = render_ticket_image(label, paper_width_px=576)
+    emph = render_ticket_image(emphasis_line(label), paper_width_px=576)
+    assert emph.size[1] > normal.size[1]
+    assert emph.size[1] - normal.size[1] < 30  # not the 44px inverted banner
+
+    def ink_count(image) -> int:
+        return sum(1 for pixel in image.getdata() if pixel == 0)
+
+    assert ink_count(emph) > ink_count(normal)
+
+    for width in (384, 576):
+        image = render_ticket_image(
+            "Subtotal:     5500.00\n" + emphasis_line(label) + "\nPayment:      Cash",
+            paper_width_px=width,
+        )
+        assert image.size[0] == width
+        pixels = image.load()
+        for y in range(image.size[1]):
+            for x in list(range(PADDING_X_PX)) + list(range(width - PADDING_X_PX, width)):
+                assert pixels[x, y] != 0
+
+    long_total = emphasis_line("Grand Total:  " + ("9" * 40) + ".00")
+    narrow = render_ticket_image(long_total, paper_width_px=384)
+    assert narrow.size[0] == 384
+    assert narrow.size[1] > emph.size[1]  # wrapped onto another line instead of clipping
+    pixels = narrow.load()
+    for y in range(narrow.size[1]):
+        for x in range(384 - PADDING_X_PX, 384):
+            assert pixels[x, y] != 0
+
+    payload = build_escpos_text_payload(emphasis_line(label))
+    assert b"\x1b\x45\x01" in payload
+    assert b"\x1d\x21" not in payload
+    assert plain_ticket_text(emphasis_line(label)) == label
+
+    raster = build_escpos_raster_payload(emph)
+    assert raster.endswith(b"\x1d\x56\x00")
+    assert CUT_MARGIN_PX == 96

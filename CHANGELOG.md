@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-03 — Master pre-deployment verification audit & `/order-history` race guard
+
+### Summary
+Executed an exhaustive 8-domain pre-deployment audit across authentication/RBAC, menu stock & concurrency, order lifecycle & integer Kyat rounding, financial reconciliation, Playwright mobile/desktop live sync & XSS, virtual printing & retry queue, chaos/rush-hour load concurrency, and WAL-safe backup/restore (`1,282 passed, 0 failed`; `pos.db` untouched).
+
+### Fixed
+- **Order History rapid-switch / stale-fetch guard (`static/order-history.js`):** Added `historyRequestSeq` inside `loadHistory(opts)` so rapid switching between `Orders` and `Vouchers` or changing filters discards out-of-order responses cleanly instead of overwriting newer UI state, and stopped silent background refreshes from wiping `voucherOrdersCache` until the winning response renders.
+
+### Added
+- **Integrated Master Pre-Deployment Audit suite (`tests/test_master_pre_deploy_audit.py`):** Covers isolated verification across Domains 1–8 against temporary SQLite databases with `PRINTER_BACKEND=file`, including `60`-order shift reconciliation (`177,970.00` Ks, `0.00` drift), `stock=2` `asyncio.Barrier` concurrency, headless Playwright mobile/desktop live WebSocket sync, `/order-history` async race simulation, stored XSS escaping, failed-print retry, and `scripts/backup_db.py` backup/restore verification.
+
 ## 2026-12-03 — Production readiness hardening (B1–B6), integer Kyat rounding, & quick wins
 
 ### Summary

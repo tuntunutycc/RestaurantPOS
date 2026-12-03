@@ -157,6 +157,8 @@ def test_daily_history_export_xlsx(client, db_session, auth_headers):
     data_rows = [r for r in rows[1:] if r and r[0] == order.id]
     assert len(data_rows) == 3  # 2 kept + 1 cancelled
     # Item Details column index after Cancel Scope was inserted.
+    # 14:00 UTC is 20:30 Myanmar — the spreadsheet must match the history screen.
+    assert all(r[4] == "2026-11-15 20:30:00" for r in data_rows)
     details = " ".join(str(r[8]) for r in data_rows)
     assert "ပဲကြော်" in details
     assert "ပါဆယ်" in details

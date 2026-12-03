@@ -1,6 +1,6 @@
 """Root API: admin account management and audit logs."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
@@ -182,8 +182,8 @@ def list_audit_logs(
     db: Session = Depends(get_db),
     _root: User = Depends(require_roles([ROLE_ROOT])),
     action: str | None = Query(default=None, description="Filter by action code"),
-    start_date: date | None = Query(default=None, description="Inclusive start date (UTC)"),
-    end_date: date | None = Query(default=None, description="Inclusive end date (UTC)"),
+    start_date: date | None = Query(default=None, description="Inclusive start date (Myanmar calendar day)"),
+    end_date: date | None = Query(default=None, description="Inclusive end date (Myanmar calendar day)"),
     limit: int = Query(default=100, ge=1, le=500),
 ):
     if start_date and end_date and start_date > end_date:
@@ -192,11 +192,13 @@ def list_audit_logs(
     q = db.query(AdminAuditLog)
     if action:
         q = q.filter(AdminAuditLog.action == action.strip())
+    from services.myanmar_time import myanmar_day_bounds_utc
+
     if start_date:
-        start_dt = datetime.combine(start_date, time.min)
+        start_dt, _ = myanmar_day_bounds_utc(start_date)
         q = q.filter(AdminAuditLog.created_at >= start_dt)
     if end_date:
-        end_dt = datetime.combine(end_date + timedelta(days=1), time.min)
+        _, end_dt = myanmar_day_bounds_utc(end_date)
         q = q.filter(AdminAuditLog.created_at < end_dt)
 
     rows = q.order_by(AdminAuditLog.created_at.desc()).limit(limit).all()

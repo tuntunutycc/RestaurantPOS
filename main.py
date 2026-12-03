@@ -781,7 +781,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     # Daily voucher number (specs/feature-voucher-number).
-    for column, ddl in (("voucher_date", "VARCHAR(8)"), ("voucher_seq", "INTEGER")):
+    for column, ddl in (
+        ("voucher_date", "VARCHAR(8)"),
+        ("voucher_seq", "INTEGER"),
+        ("paid_at", "DATETIME"),
+    ):
         try:
             from sqlalchemy import text
             with engine.begin() as conn:

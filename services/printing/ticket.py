@@ -8,6 +8,10 @@ from PIL import Image
 # inverted (image mode, ESC/POS text) or as a framed block (plain text files),
 # so it cannot be overlooked. Used for "COPY n / N" on kitchen slip copies.
 BANNER_PREFIX = "@@BANNER@@ "
+# One receipt line (Grand Total). Image mode draws it bold and 2pt larger.
+# Text mode uses ESC/POS bold only — not double width/height, which overflows
+# 58mm paper and pulls the last line into the cutter.
+EMPHASIS_PREFIX = "@@EMPH@@ "
 TICKET_TEXT_WIDTH = 33
 
 
@@ -23,19 +27,33 @@ def banner_text(line: str) -> str:
     return line[len(BANNER_PREFIX):].strip()
 
 
+def emphasis_line(text: str) -> str:
+    return f"{EMPHASIS_PREFIX}{text}"
+
+
+def is_emphasis_line(line: str) -> bool:
+    return line.startswith(EMPHASIS_PREFIX)
+
+
+def emphasis_text(line: str) -> str:
+    return line[len(EMPHASIS_PREFIX):]
+
+
 def copy_banner_text(copy_number: int, copy_total: int) -> str:
     return f"COPY {copy_number} / {copy_total}"
 
 
 def plain_ticket_text(text: str) -> str:
-    """Ticket text for plain files: each banner becomes a framed three-line block."""
-    if BANNER_PREFIX not in text:
+    """Ticket text for plain files: banners become a framed block; emphasis markers are dropped."""
+    if BANNER_PREFIX not in text and EMPHASIS_PREFIX not in text:
         return text
     edge = "#" * TICKET_TEXT_WIDTH
     out: list[str] = []
     for line in text.split("\n"):
         if is_banner_line(line):
             out.extend([edge, f"###{banner_text(line).center(TICKET_TEXT_WIDTH - 6)}###", edge])
+        elif is_emphasis_line(line):
+            out.append(emphasis_text(line))
         else:
             out.append(line)
     return "\n".join(out)
@@ -248,8 +266,12 @@ _GS_REVERSE_ON = b"\x1d\x42\x01"  # white on black
 _GS_REVERSE_OFF = b"\x1d\x42\x00"
 
 
+_ESC_BOLD_ON = b"\x1b\x45\x01"
+_ESC_BOLD_OFF = b"\x1b\x45\x00"
+
+
 def _escpos_text_with_banners(text: str) -> bytes:
-    """Text body where banner lines are centred, double-size and reversed."""
+    """Text body: banners are centred and double-size; emphasis lines are bold only."""
     body = bytearray()
     lines = text.split("\n")
     for index, line in enumerate(lines):
@@ -259,7 +281,12 @@ def _escpos_text_with_banners(text: str) -> bytes:
             body.extend(_GS_REVERSE_OFF + _GS_SIZE_NORMAL)
             body.extend(b"\n" + _ESC_ALIGN_LEFT)
             continue
-        body.extend(line.encode("utf-8"))
+        if is_emphasis_line(line):
+            body.extend(_ESC_BOLD_ON)
+            body.extend(emphasis_text(line).encode("utf-8"))
+            body.extend(_ESC_BOLD_OFF)
+        else:
+            body.extend(line.encode("utf-8"))
         if index < len(lines) - 1:
             body.extend(b"\n")
     return bytes(body)
@@ -284,7 +311,7 @@ def build_escpos_text_payload(text: str) -> bytes:
     """Minimal ESC/POS payload: initialize, UTF-8 text, feed, full cut."""
     payload = bytearray()
     payload.extend(b"\x1b\x40")  # ESC @ initialize
-    if BANNER_PREFIX in text:
+    if BANNER_PREFIX in text or EMPHASIS_PREFIX in text:
         payload.extend(_escpos_text_with_banners(text))
     else:
         payload.extend(text.encode("utf-8"))

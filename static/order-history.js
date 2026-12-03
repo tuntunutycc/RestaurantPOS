@@ -28,6 +28,7 @@
   let voucherOrdersCache = { key: '', byId: null };
   let loadedVoucherQueryKey = '';
   let detailRequestSeq = 0;
+  let historyRequestSeq = 0;
   /** @type {{ order_count?: number, grand_total?: number, voucher_count?: number } | null} */
   let loadedSummary = null;
 
@@ -194,7 +195,10 @@
    */
   async function loadHistory(opts) {
     const silent = !!(opts && opts.silent === true);
-    voucherOrdersCache = { key: '', byId: null };
+    const seq = ++historyRequestSeq;
+    if (!silent) {
+      voucherOrdersCache = { key: '', byId: null };
+    }
     const date = selectedDate();
     const mode = selectedViewMode();
     syncHistoryViewChrome();
@@ -221,8 +225,8 @@
       });
       if (window.auth?.checkUnauthorized?.(res)) return;
       const data = await res.json().catch(() => ({}));
-      // The user may have changed date/view while this request was in flight.
-      if (silent && (date !== selectedDate() || mode !== selectedViewMode())) return;
+      // Drop stale responses if the user switched mode, filters, or triggered a newer load.
+      if (seq !== historyRequestSeq || date !== selectedDate() || mode !== selectedViewMode()) return;
       if (!res.ok) {
         if (silent) return;
         const msg = data.detail || 'Failed to load order history';
@@ -233,9 +237,11 @@
         }
         return;
       }
+      voucherOrdersCache = { key: '', byId: null };
       if (mode === 'vouchers') renderVoucherHistory(data, voucherPaidKey);
       else renderHistory(data);
     } catch (err) {
+      if (seq !== historyRequestSeq) return;
       console.error(err);
       if (silent) return;
       if (window.toast?.error) window.toast.error('Failed to load order history');

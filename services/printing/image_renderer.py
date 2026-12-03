@@ -15,13 +15,22 @@ from services.printing.myanmar_shaper import (
     shaping_backend,
 )
 from services.printing.print_log import ensure_print_file_logging
-from services.printing.ticket import banner_text, is_banner_line
+from services.printing.ticket import (
+    banner_text,
+    emphasis_line,
+    emphasis_text,
+    is_banner_line,
+    is_emphasis_line,
+)
 
 logger = logging.getLogger(__name__)
 
 # Tuned for 80mm image-mode speed (kitchen + cashier): smaller raster → less
 # ESC/POS data + faster thermal draw, while keeping Myanmar text readable.
 DEFAULT_FONT_SIZE = 22
+# Grand Total only: +2pt and a 1px stroke. Not the 44px inverted banner.
+EMPHASIS_FONT_SIZE = DEFAULT_FONT_SIZE + 2
+EMPHASIS_STROKE_PX = 1
 LINE_GAP_PX = 4
 # Banner lines (e.g. "COPY 2 / 3"): white text on a full-width black bar.
 BANNER_FONT_SIZE = 44
@@ -431,6 +440,31 @@ def wrap_ticket_line(
     return _wrap_line(text, width - 2 * PADDING_X_PX, measure)
 
 
+def _emphasis_bbox(
+    draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont
+) -> tuple[int, int, int, int]:
+    return draw.textbbox((0, 0), text or " ", font=font, stroke_width=EMPHASIS_STROKE_PX)
+
+
+def _draw_emphasis(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    *,
+    x: int,
+    y: int,
+    font: ImageFont.ImageFont,
+) -> None:
+    bbox = _emphasis_bbox(draw, text, font)
+    draw.text(
+        (x - bbox[0], y - bbox[1]),
+        text or " ",
+        fill=0,
+        font=font,
+        stroke_width=EMPHASIS_STROKE_PX,
+        stroke_fill=0,
+    )
+
+
 def render_ticket_image(
     ticket_text: str,
     *,
@@ -449,22 +483,37 @@ def render_ticket_image(
     raw_lines = ticket_text.rstrip("\n").splitlines() or [""]
     measure = _line_measurer(myanmar_font, latin_font, myanmar_font_path)
     max_text_width = width - 2 * PADDING_X_PX
+    emphasis_font = _load_font_chain(font_path, EMPHASIS_FONT_SIZE)[1]
+    probe = Image.new("L", (width, 10), 255)
+    draw = ImageDraw.Draw(probe)
+
+    def emphasis_width(text: str) -> int:
+        bbox = _emphasis_bbox(draw, text, emphasis_font)
+        return max(bbox[2] - bbox[0], 0)
+
     lines: list[str] = []
     for raw in raw_lines:
         if is_banner_line(raw):
             lines.append(raw)
+        elif is_emphasis_line(raw):
+            # Stroke sits outside the glyphs. Keep that inside the paper edge.
+            visible = emphasis_text(raw)
+            wrapped = _wrap_line(visible, max_text_width, emphasis_width)
+            lines.extend(emphasis_line(part) for part in wrapped)
         else:
             lines.extend(_wrap_line(raw, max_text_width, measure))
     banner_font: ImageFont.ImageFont | None = None
     if any(is_banner_line(line) for line in lines):
         banner_font = _load_font_chain(font_path, BANNER_FONT_SIZE)[1]
 
-    probe = Image.new("L", (width, 10), 255)
-    draw = ImageDraw.Draw(probe)
     line_heights: list[int] = []
     for line in lines:
         if banner_font is not None and is_banner_line(line):
             line_heights.append(_banner_height(draw, banner_text(line), banner_font))
+            continue
+        if is_emphasis_line(line):
+            bbox = _emphasis_bbox(draw, emphasis_text(line), emphasis_font)
+            line_heights.append(max(bbox[3] - bbox[1], EMPHASIS_FONT_SIZE))
             continue
         _line_width, line_height = _measure_line(
             draw,
@@ -484,6 +533,12 @@ def render_ticket_image(
         if banner_font is not None and is_banner_line(line):
             _draw_banner(
                 draw, banner_text(line), y=y, width=width, height=line_height, font=banner_font
+            )
+            y += line_height + LINE_GAP_PX
+            continue
+        if is_emphasis_line(line):
+            _draw_emphasis(
+                draw, emphasis_text(line), x=PADDING_X_PX, y=y, font=emphasis_font
             )
             y += line_height + LINE_GAP_PX
             continue

@@ -2,6 +2,7 @@
 
 import logging
 import math
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, field_validator
@@ -2052,6 +2053,7 @@ async def checkout_order(
         # the payment is never lost because of a number clash (specs/feature-voucher-number).
         # Stock (opt-in) is decremented in the same transaction — only after payment is valid.
         stock_flipped: list = []
+        paid_at = datetime.utcnow()
         for attempt in range(1, MAX_VOUCHER_ATTEMPTS + 1):
             order.total_amount = _round_money(final_total)
             order.discount_type = normalized_discount_type
@@ -2070,6 +2072,7 @@ async def checkout_order(
             order.change_amount = _round_money(change)
             order.tax_amount = _round_money(tax_amount)
             order.status = "paid"
+            order.paid_at = paid_at
             order.checked_out_by_id = current_user.id
             order.cashier_name = (body.cashier_name or "").strip() or current_user.username
             if table and not _table_has_other_open_orders(db, int(table.id), {int(order.id)}):
@@ -2152,7 +2155,6 @@ async def checkout_order(
             else:
                 table_name = getattr(getattr(order, "table", None), "name_or_number", None)
                 location_label = str(table_name) if table_name is not None else f"Table #{getattr(order, 'table_id', '')}"
-            from datetime import datetime
 
             from services.slip_time import format_slip_datetime
 
@@ -2313,6 +2315,7 @@ async def checkout_orders_by_table(
 
         stock_flipped: list = []
         previous_status = table.status
+        paid_at = datetime.utcnow()
         for attempt in range(1, MAX_VOUCHER_ATTEMPTS + 1):
             stock_flipped = []
             for idx, order in enumerate(orders):
@@ -2344,6 +2347,7 @@ async def checkout_orders_by_table(
                     order.change_amount = 0.0
                 order.tax_amount = _round_money(_order_lines_tax_total(order))
                 order.status = "paid"
+                order.paid_at = paid_at
                 order.checked_out_by_id = current_user.id
                 order.cashier_name = cashier_label
 
@@ -2445,7 +2449,6 @@ async def checkout_orders_by_table(
             location_label = (
                 str(table_name) if table_name is not None else f"Table #{table_id}"
             )
-            from datetime import datetime
 
             from services.slip_time import format_slip_datetime
 

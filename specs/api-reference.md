@@ -37,7 +37,7 @@ Body: login requests accept optional `device_id` for session binding.
 | PUT | `/api/root/admins/{user_id}` |
 | DELETE | `/api/root/admins/{user_id}` |
 | POST | `/api/root/admins/{user_id}/reset-password` |
-| GET | `/api/root/audit-logs` |
+| GET | `/api/root/audit-logs` | `start_date`/`end_date` are inclusive Myanmar calendar days |
 
 ---
 
@@ -136,7 +136,7 @@ See `specs/feature-table-all-view/` for ALL-tab floor grid UX.
 | GET | `/api/orders/daily-history?date=&discount=&status=` | `DailyOrderHistoryResponse` | `status=paid` (default) \| `cancelled` \| `all`. Cancelled/all → every history role (root/admin/cashier/account; waiter `403`). Optional `cashier_id` = checkout cashier (paid) / user who voided a line (cancelled) / either (all). Account: date older than Myanmar today − 89 → `400`. `cancelled` = full voids **and** paid bills with any cancelled line (`cancel_scope` `full`\|`partial`, `cancelled_amount`). **Partial** orders return **all** lines (kept + voided) on paid/cancelled/all so the voided item is visible; full voids still list cancelled lines only. Optional `discount=all\|order\|item\|any` (paid scope). Orders carry `status`, `voucher_no`, cashier/discounts; cancelled lines include `cancelled_by_name` / `cancelled_at`. Roles `ORDER_HISTORY_ROLES` (root, admin, cashier, account). |
 | GET | `/api/orders/history-cashiers` | `list[HistoryCashierOption]` | Cashier dropdown source: live cashiers + anyone who checked out/voided. `ORDER_HISTORY_ROLES`. |
 | GET | `/api/orders/daily-vouchers?date=&discount=&cashier_id=` | `DailyVoucherHistoryResponse` | Paid vouchers; optional per-cashier filter; account ≤ 90 days. |
-| GET | `/api/orders/daily-history/export?date=&discount=&status=&cashier_id=` | `.xlsx` download | Same filters; columns include Status + Cancelled By |
+| GET | `/api/orders/daily-history/export?date=&discount=&status=&cashier_id=` | `.xlsx` download | Same filters; Time column is Myanmar wall clock (UTC+06:30) |
 | — | checkout body rule | `OrderCheckoutRequest` | `discount_type=percentage` with `discount_value > 100` → `422` (FR-QA-3) |
 | PUT | `/api/orders/{order_id}/status` | `OrderStatusUpdateResponse` | Legacy path. A `paid`/`completed`/`cancelled` order cannot change status (`400`); `paid` is refused (use checkout, `400`); `completed` on an unpaid order is refused (`400`; must use checkout); `cancelled` needs the cancel permission. See `feature-backend-core-qa` FR-QA-1/2 and `feature-prod-readiness-hardening` FR-PR8 |
 | POST | `/api/orders/{order_id}/cancel` | `OrderStatusUpdateResponse` | Whole-order cancel; roles **`root`/`admin`/`cashier`** only (waiter `403`) |
@@ -248,7 +248,7 @@ Menu items include `category_id`; categories at `GET /api/categories/` — used 
 | GET | `/api/reports/top-items` | Dashboard roles |
 | GET | `/api/reports/item-sales?date=` | Dashboard roles; paid/completed; cancelled lines out; qty + revenue per item |
 | GET | `/api/reports/item-sales/trend?menu_item_id=&from_date=&to_date=` | Day-by-day qty + revenue for one item |
-| GET | `/api/reports/hourly-trend` | |
+| GET | `/api/reports/hourly-trend` | Today's paid/completed orders (`voucher_date`). 24 rows `00:00`–`23:00`, Myanmar hour of checkout `paid_at` (UTC+06:30; legacy rows without `paid_at` use `created_at`), whole Kyat |
 | GET | `/api/reports/daily-sales` | Account ≤ 90 days |
 | GET | `/api/reports/monthly-sales` | Cashier excluded |
 | GET | `/api/reports/category-sales` | |

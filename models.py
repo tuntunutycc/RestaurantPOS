@@ -224,6 +224,8 @@ class Order(Base):
     # Daily voucher number, given at checkout (specs/feature-voucher-number).
     voucher_date = Column(String(8), nullable=True)  # YYYYMMDD, Myanmar date of checkout
     voucher_seq = Column(Integer, nullable=True)  # 1, 2, 3 ... within voucher_date
+    # Naive UTC instant of checkout. Hourly sales use this, not order-open created_at.
+    paid_at = Column(DateTime, nullable=True)
 
     @property
     def voucher_no(self) -> str | None:

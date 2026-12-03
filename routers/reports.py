@@ -404,32 +404,38 @@ def get_hourly_sales_trend_today(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_DASHBOARD_ROLES)),
 ):
-    """Return today's hourly sales totals from paid/completed orders (Myanmar ledger day)."""
-    from services.voucher import voucher_date_for
+    """Return today's hourly sales totals from paid/completed orders (Myanmar ledger day).
+
+    Which orders belong to today follows ``voucher_date`` (Myanmar checkout day).
+    The hour is the Myanmar hour of ``paid_at`` (naive UTC checkout instant), so
+    the bar matches the cash taken in that hour. Bills paid before ``paid_at``
+    existed fall back to ``created_at``.
+    """
+    from decimal import Decimal
+
+    from services.voucher import VOUCHER_UTC_OFFSET, voucher_date_for
 
     today_voucher = voucher_date_for()
-
-    # Day membership = voucher_date. Hour buckets still use created_at (no paid_at yet).
     rows = (
-        db.query(
-            func.extract("hour", Order.created_at).label("hour_of_day"),
-            func.coalesce(func.sum(Order.total_amount), 0.0).label("total_sales"),
-        )
+        db.query(Order.paid_at, Order.created_at, Order.total_amount)
         .filter(
             Order.voucher_date == today_voucher,
             Order.status.in_(("paid", "completed")),
         )
-        .group_by(func.extract("hour", Order.created_at))
-        .order_by(func.extract("hour", Order.created_at).asc())
         .all()
     )
 
+    totals = [Decimal("0")] * 24
+    for paid_at, created_at, total_amount in rows:
+        moment = paid_at or created_at
+        if moment is None:
+            continue
+        local_hour = (moment + VOUCHER_UTC_OFFSET).hour
+        totals[local_hour] += to_decimal(total_amount)
+
     return [
-        HourlySalesTrendResponse(
-            hour=f"{int(row.hour_of_day):02d}:00",
-            total=round_kyat(row.total_sales),
-        )
-        for row in rows
+        HourlySalesTrendResponse(hour=f"{hour:02d}:00", total=round_kyat(amount))
+        for hour, amount in enumerate(totals)
     ]
 
 

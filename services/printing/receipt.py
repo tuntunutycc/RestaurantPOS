@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, Sequence
 
+from services.printing.ticket import emphasis_line
 from services.receipt_text import ReceiptTexts
 
 
@@ -180,7 +181,7 @@ def build_receipt_text(
             f"Subtotal:     {_money(subtotal)}",
             f"Discount:    -{_money(discount_amount)}",
             f"Tax:          {_money(tax_amount)}",
-            f"Grand Total:  {_money(grand_total)}",
+            emphasis_line(f"Grand Total:  {_money(grand_total)}"),
         ]
     )
     method = (payment_method or "").strip().lower().replace(" ", "_")

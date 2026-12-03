@@ -352,11 +352,10 @@ def build_daily_history_xlsx(
 
     for order in orders:
         created = getattr(order, "created_at", None)
-        time_label = (
-            created.strftime("%Y-%m-%d %H:%M:%S")
-            if isinstance(created, datetime)
-            else ""
-        )
+        # Same Myanmar wall clock as the history screen. Raw strftime showed UTC.
+        from services.slip_time import format_slip_datetime
+
+        time_label = format_slip_datetime(created) or "" if isinstance(created, datetime) else ""
         cashier = cashier_display_name(order) or ""
         order_disc = order_discount_amount(order)
         item_disc = item_discount_total(order)
