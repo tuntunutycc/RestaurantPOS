@@ -134,6 +134,8 @@ def build_receipt_text(
         # Same density idea as kitchen image slips: one row per sold line so the
         # cashier receipt raster stays shorter (faster thermal draw).
         lines.append(f"#{line_no} {qty}x {display_name}  {_money(line_display)}")
+        # Name-only: parent line amount already includes modifier money.
+        # Showing submenu prices again confuses customers (looks like a double charge).
         for raw in item.get("selected_modifiers") or []:
             if not isinstance(raw, dict):
                 continue
@@ -146,15 +148,10 @@ def build_receipt_text(
                 mod_qty = 1
             if mod_qty < 1:
                 mod_qty = 1
-            try:
-                unit = float(raw.get("price") or 0.0)
-            except (TypeError, ValueError):
-                unit = 0.0
-            mod_total = unit * mod_qty
             if mod_qty == 1:
-                lines.append(f"    + {mod_name}  {_money(mod_total)}")
+                lines.append(f"    + {mod_name}")
             else:
-                lines.append(f"    + {mod_name} x{mod_qty}  {_money(mod_total)}")
+                lines.append(f"    + {mod_name} x{mod_qty}")
         note = str(item.get("note") or item.get("special_instructions") or "").strip()
         if note:
             lines.append(f"    *** Note: {note} ***")

@@ -23,7 +23,7 @@ GOLDEN_DEFAULT = (
     "Voucher: 20261119-0001\nOrder: #7\nTable: T3\nServed by: waiter1\nCashier: cashier1\n"
     "Time: 2026-11-19 12:00\nItems: 3  (lines: 2)\n---------------------------------\n"
     "#1 2x Mohinga  4000.00\n"
-    "    + Egg  500.00\n    *** Note: no chilli ***\n#2 1x Tea (ပါဆယ်)  1500.00\n"
+    "    + Egg\n    *** Note: no chilli ***\n#2 1x Tea (ပါဆယ်)  1500.00\n"
     "---------------------------------\nSubtotal:     5500.00\nDiscount:    -0.00\n"
     "Tax:          0.00\n@@EMPH@@ Grand Total:  5500.00\nPayment:      Cash\nTendered:     6000.00\n"
     "Change Due:   500.00\n---------------------------------\nThank you!\n\n\n[ --- CUT RECEIPT --- ]\n"

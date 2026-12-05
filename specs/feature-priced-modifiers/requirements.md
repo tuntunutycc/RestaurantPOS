@@ -55,7 +55,7 @@ One ticket remains one order line (per-bowl composition). No batch-only aggregat
 ### FR-4 Cashier / receipt
 - Checkout item list shows modifiers under the item name (name × qty).
 - Line `subtotal` already includes modifier money when modifiers were submitted.
-- Printed cashier receipt lists the same modifier lines under each item.
+- Printed cashier receipt lists the same modifier lines under each item **as name (+ qty when > 1) only — no per-modifier price**. Parent line amount already includes topping money; repeating submenu prices confuses customers.
 
 ## Non-goals
 - Replacing tags with modifiers for non-priced instructions

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Cashier receipt: submenu name-only (no duplicate prices)
+
+### Fixed
+- **Cashier receipt modifier lines (`services/printing/receipt.py`):** Printed submenu/add-on lines now show name (+ qty when > 1) only — e.g. `+ ပဲကြော်` — because the parent item line amount already includes topping money. Repeating submenu prices looked like a double charge to customers. Counter checkout pane and kitchen slips already used name-only; receipts now match. Money math / Grand Total unchanged.
+
 ## 2026-12-03 — Master pre-deployment verification audit & `/order-history` race guard
 
 ### Summary
