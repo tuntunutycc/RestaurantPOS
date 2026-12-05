@@ -255,7 +255,7 @@ def test_checkout_receipt_footer_shows_base_discount_tax_breakdown(
         assert "Tax:          2.00" in text
         assert "Grand Total:  1902.00" in text
         assert "+ ပဲကြော်" in text
-        assert "100.00" in text
+        assert "+ ပဲကြော်  100.00" not in text
         # Review #18: item line shows pre-tax amount (1900), not tax-inclusive 1902.00
         assert "1900.00" in text
         assert "1x " in text and "1900.00" in text
@@ -294,7 +294,8 @@ def test_receipt_text_includes_note_and_pre_tax_line_amount():
         change_amount=98.2,
     )
     assert "*** Note: အစပ်လျှော့ ***" in text
-    assert "+ ပဲကြော်  100.00" in text
+    assert "+ ပဲကြော်" in text
+    assert "+ ပဲကြော်  100.00" not in text
     assert "1x မုန့်ဟင်းခါး  1900.00" in text
     assert "Tax:          1.80" in text
     assert "Grand Total:  1901.80" in text

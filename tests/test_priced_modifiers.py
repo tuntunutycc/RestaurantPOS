@@ -130,9 +130,10 @@ def test_receipt_text_lists_modifiers():
         amount_tendered=3000,
         change_amount=300,
     )
-    assert "1x မုန့်ဟင်းခါး" in text
+    assert "1x မုန့်ဟင်းခါး  2700.00" in text
     assert "+ ပဲကြော် x2" in text
-    assert "1000.00" in text
+    assert "+ ပဲကြော် x2  1000.00" not in text
+    assert "Grand Total:  2700.00" in text
 
 
 def test_menu_item_modifiers_config_round_trip(client, db_session, auth_headers):
